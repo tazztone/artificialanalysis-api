@@ -143,20 +143,36 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
     :root[data-theme="light"] {{ color-scheme: light; --bg:#f8fafc; --card:#ffffff; --text:#0f172a; --muted:#475569; --border:#cbd5e1; --accent:#0284c7; --controls-bg:rgba(248,250,252,0.95); --btn-bg:#e2e8f0; --btn-text:#0f172a; }}
     * {{ box-sizing: border-box; }}
     body {{ margin:0; font-family: system-ui, -apple-system, sans-serif; background:var(--bg); color:var(--text); }}
-    header {{ padding:16px 24px; border-bottom:1px solid var(--border); display:flex; flex-wrap:wrap; gap:12px; align-items:center; justify-content:space-between; }}
+    header {{ padding:14px 24px; border-bottom:1px solid var(--border); display:flex; flex-wrap:wrap; gap:12px; align-items:center; justify-content:space-between; }}
+    .header-actions {{ display:flex; flex-wrap:wrap; gap:10px; align-items:center; font-size:0.84rem; }}
+    .model-badge {{ background:var(--card); border:1px solid var(--border); border-radius:999px; padding:4px 10px; font-size:0.8rem; color:var(--text); font-weight:500; }}
     h1 {{ margin:0; font-size:1.15rem; }}
     .meta {{ font-size:0.85rem; color:var(--muted); }}
-    .controls {{ position:sticky; top:0; z-index:10; background:var(--controls-bg); backdrop-filter:blur(6px); padding:10px 24px; border-bottom:1px solid var(--border); display:flex; flex-wrap:wrap; gap:14px; align-items:center; font-size:0.85rem; }}
+    .jump-nav {{ position:sticky; top:0; z-index:10; background:var(--controls-bg); backdrop-filter:blur(6px); padding:8px 24px; border-bottom:1px solid var(--border); display:flex; flex-wrap:wrap; gap:8px; align-items:center; font-size:0.8rem; }}
+    .jump-nav a {{ color:var(--muted); text-decoration:none; padding:3px 9px; border-radius:999px; border:1px solid transparent; transition:color 0.15s, border-color 0.15s; }}
+    .jump-nav a:hover {{ color:var(--text); border-color:var(--border); }}
+    .controls {{ background:var(--controls-bg); padding:10px 24px; border-bottom:1px solid var(--border); display:flex; flex-wrap:wrap; gap:12px 18px; align-items:center; font-size:0.84rem; }}
+    .controls[hidden] {{ display:none; }}
+    .control-group {{ display:flex; flex-wrap:wrap; gap:10px 12px; align-items:center; padding-right:14px; border-right:1px solid var(--border); }}
+    .control-group:last-child {{ border-right:0; padding-right:0; }}
+    .group-label {{ font-size:0.72rem; text-transform:uppercase; letter-spacing:0.05em; color:var(--muted); font-weight:600; }}
     .controls label {{ display:flex; align-items:center; gap:6px; }}
     select, input[type="date"], input[type="search"], input[type="text"] {{ background:var(--card); color:var(--text); border:1px solid var(--border); border-radius:6px; padding:4px 8px; }}
     .btn-sm {{ background:var(--btn-bg); color:var(--btn-text); border:0; border-radius:6px; padding:5px 10px; cursor:pointer; font-size:0.82rem; }}
+    .btn-sm:disabled {{ opacity:0.45; cursor:not-allowed; }}
+    .active-filters-bar {{ background:var(--bg); padding:8px 24px; border-bottom:1px solid var(--border); display:flex; flex-wrap:wrap; gap:8px; align-items:center; font-size:0.8rem; }}
+    .active-filters-bar[hidden] {{ display:none; }}
+    .filter-chip {{ display:inline-flex; align-items:center; gap:6px; background:var(--card); color:var(--text); border:1px solid var(--border); border-radius:999px; padding:3px 10px; cursor:pointer; font-size:0.78rem; }}
+    .filter-chip:hover {{ border-color:var(--accent); }}
     .exclusion-panel {{ background:var(--card); border-bottom:1px solid var(--border); padding:12px 24px; display:flex; flex-direction:column; gap:10px; font-size:0.85rem; }}
     .exclusion-panel[hidden] {{ display:none; }}
     .exclusion-row {{ display:flex; flex-wrap:wrap; gap:10px; align-items:center; }}
-    .provider-grid {{ display:flex; flex-wrap:wrap; gap:8px 14px; align-items:center; }}
-    .provider-grid label {{ display:flex; align-items:center; gap:4px; cursor:pointer; }}
+    .provider-grid {{ display:flex; flex-wrap:wrap; gap:6px 8px; align-items:center; max-height:180px; overflow-y:auto; width:100%; padding:4px 0; }}
+    .provider-pill {{ display:inline-flex; align-items:center; gap:5px; cursor:pointer; background:var(--bg); border:1px solid var(--border); border-radius:999px; padding:2px 9px; font-size:0.78rem; }}
+    .provider-pill[hidden] {{ display:none; }}
+    .inline-note {{ font-size:0.78rem; color:#f59e0b; }}
     main {{ padding:20px 24px; display:grid; grid-template-columns:1fr; gap:20px; max-width:1400px; margin:0 auto; }}
-    .card {{ background:var(--card); border:1px solid var(--border); border-radius:10px; padding:14px; }}
+    .card {{ background:var(--card); border:1px solid var(--border); border-radius:10px; padding:14px; scroll-margin-top:46px; }}
     .card-note {{ font-size:0.8rem; color:var(--muted); margin:4px 0 8px; }}
     .chart {{ width:100%; height:480px; }}
     .hover-inspector {{ min-height:44px; box-sizing:border-box; padding:6px 10px; margin:0 0 6px; font-size:0.78rem; line-height:1.35; color:var(--muted); border:1px dashed var(--border); border-radius:6px; overflow:hidden; }}
@@ -170,78 +186,103 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
   <header>
     <div>
       <h1>Artificial Analysis — Free-Tier Model Explorer</h1>
-      <div class="meta" id="summary-meta">II v{title_ver} · synced {synced_str}</div>
+      <div class="meta" id="summary-meta" title="{synced_str}">II v{title_ver} · synced {synced_str}</div>
+    </div>
+    <div class="header-actions">
+      <span id="model-count-badge" class="model-badge">0 plotted · 0/0 models</span>
+      <label>Theme:
+        <select id="theme-toggle">
+          <option value="dark" selected>Dark</option>
+          <option value="light">Light (AA)</option>
+        </select>
+      </label>
+      <button id="toggle-controls" type="button" class="btn-sm" aria-expanded="true">Hide Filters</button>
     </div>
   </header>
-  <section class="controls">
-    <label>Creator:
-      <select id="creator-filter"><option value="__ALL__">All Creators</option></select>
-    </label>
-    <label>Released from:
-      <input id="date-filter" type="date" />
-    </label>
-    <label>X Scale:
-      <select id="scale-filter">
-        <option value="log" selected>Log</option>
-        <option value="linear">Linear</option>
-      </select>
-    </label>
-    <label>Search:
-      <input id="search-filter" type="search" placeholder="Model or creator..." />
-    </label>
-    <label>Wait metric:
-      <select id="wait-metric">
-        <option value="ttfat_s" selected>TTFAT (s)</option>
-        <option value="est_500_tok_s">Est. 500-tok (s)</option>
-      </select>
-    </label>
-    <label>Min II:
-      <select id="min-ii-filter">
-        <option value="0" selected>All II</option>
-        <option value="20">20+</option>
-        <option value="35">35+</option>
-        <option value="50">50+</option>
-      </select>
-    </label>
-    <label><input id="zero-filter" type="checkbox" checked /> Include $0 models (cost charts)</label>
-    <label>
-      <select id="color-mode">
-        <option value="speed" selected>Color: Speed (tok/s)</option>
-        <option value="creator">Color: Creator + Family Lines</option>
-      </select>
-    </label>
-    <label>
-      <select id="label-mode">
-        <option value="auto" selected>Labels: Auto (spaced)</option>
-        <option value="pareto">Labels: All Pareto</option>
-        <option value="off">Labels: Off</option>
-      </select>
-    </label>
-    <label><input id="show-family-lines" type="checkbox" /> Always show model lines</label>
-    <label>Theme:
-      <select id="theme-toggle">
-        <option value="dark" selected>Dark</option>
-        <option value="light">Light (AA)</option>
-      </select>
-    </label>
-    <label>Preset:
-      <select id="preset-filter">
-        <option value="__NONE__" selected>Preset: None</option>
-        <option value="top_labs">Top Frontier Labs</option>
-        <option value="big3">Big 3 US Labs</option>
-        <option value="challengers">Challenger Labs (Excl. Big 3)</option>
-        <option value="reasoning_only">Reasoning Frontier (Excl. Non-reasoning/Low/Minimal)</option>
-        <option value="paid_frontier">Paid Frontier (Excl. $0 &amp; Non-reasoning)</option>
-      </select>
-    </label>
-    <button id="toggle-exclusions" type="button" class="btn-sm">Filter Providers / Models</button>
-    <button id="reset-filters" type="button" class="btn-sm">Reset</button>
+  <nav class="jump-nav" aria-label="Chart sections">
+    <a href="#card-cost">Cost/Task</a>
+    <a href="#card-wait">Wait Time</a>
+    <a href="#card-blended">Blended Price</a>
+    <a href="#card-capabilities">Capabilities</a>
+    <a href="#card-timeline">Timeline</a>
+    <a href="#card-latency-cache">Latency &amp; Cache</a>
+    <a href="#table-card">Model Table</a>
+  </nav>
+  <section id="controls-bar" class="controls">
+    <div class="control-group">
+      <span class="group-label">Filter</span>
+      <label>Creator:
+        <select id="creator-filter"><option value="__ALL__">All Creators</option></select>
+      </label>
+      <label>Released from:
+        <input id="date-filter" type="date" />
+      </label>
+      <label>Min II:
+        <select id="min-ii-filter">
+          <option value="0" selected>All II</option>
+          <option value="20">20+</option>
+          <option value="35">35+</option>
+          <option value="50">50+</option>
+        </select>
+      </label>
+      <label>Search:
+        <input id="search-filter" type="search" placeholder="Model or creator... (/)" />
+      </label>
+      <label><input id="zero-filter" type="checkbox" checked /> Include $0 models (cost charts)</label>
+    </div>
+    <div class="control-group">
+      <span class="group-label">Display</span>
+      <label>X Scale:
+        <select id="scale-filter">
+          <option value="log" selected>Log</option>
+          <option value="linear">Linear</option>
+        </select>
+      </label>
+      <label>Wait:
+        <select id="wait-metric">
+          <option value="ttfat_s" selected>TTFAT (s)</option>
+          <option value="est_500_tok_s">Est. 500-tok (s)</option>
+        </select>
+      </label>
+      <label>
+        <select id="color-mode">
+          <option value="speed" selected>Color: Speed (tok/s)</option>
+          <option value="creator">Color: Creator + Family Lines</option>
+        </select>
+      </label>
+      <label>
+        <select id="label-mode">
+          <option value="auto" selected>Labels: Auto (spaced)</option>
+          <option value="pareto">Labels: All Pareto</option>
+          <option value="off">Labels: Off</option>
+        </select>
+      </label>
+      <label><input id="show-family-lines" type="checkbox" /> Always show model lines</label>
+    </div>
+    <div class="control-group">
+      <span class="group-label">Presets</span>
+      <label>Preset:
+        <select id="preset-filter">
+          <option value="__NONE__" selected>Preset: None</option>
+          <option value="top_labs">Top Frontier Labs</option>
+          <option value="big3">Big 3 US Labs</option>
+          <option value="challengers">Challenger Labs (Excl. Big 3)</option>
+          <option value="reasoning_only">Reasoning Frontier (Excl. Non-reasoning/Low/Minimal)</option>
+          <option value="paid_frontier">Paid Frontier (Excl. $0 &amp; Non-reasoning)</option>
+        </select>
+      </label>
+      <button id="toggle-exclusions" type="button" class="btn-sm">Filter Providers / Models</button>
+      <button id="reset-filters" type="button" class="btn-sm">Reset</button>
+    </div>
   </section>
+  <section id="active-filters-bar" class="active-filters-bar" hidden></section>
   <section id="exclusion-panel" class="exclusion-panel" hidden>
     <div class="exclusion-row">
       <strong>Providers:</strong>
+      <input id="provider-search" type="search" placeholder="Filter providers..." />
       <button id="providers-all" type="button" class="btn-sm">All</button>
       <button id="providers-none" type="button" class="btn-sm">None</button>
+      <span id="creator-override-note" class="inline-note" hidden></span>
       <div id="provider-checkboxes" class="provider-grid"></div>
     </div>
     <div class="exclusion-row">
@@ -251,35 +292,35 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
       <span id="last-clicked-action"></span>
       <input id="save-preset-name" type="text" placeholder="Custom preset name..." />
       <button id="save-preset-btn" type="button" class="btn-sm">Save Preset</button>
-      <button id="delete-preset-btn" type="button" class="btn-sm">Delete Custom</button>
+      <button id="delete-preset-btn" type="button" class="btn-sm" disabled>Delete Custom</button>
     </div>
   </section>
   <main>
-    <section class="card">
+    <section id="card-cost" class="card">
       <div id="note-cost" class="card-note"></div>
       <div id="inspector-cost" class="hover-inspector">Hover a point for details.</div>
       <div id="chart-cost" class="chart"></div>
     </section>
-    <section class="card">
+    <section id="card-wait" class="card">
       <div id="note-wait" class="card-note">Free-tier proxy for task wall time: Time to First Answer Token (TTFAT) vs. Intelligence vs. Output Speed.</div>
       <div id="inspector-wait" class="hover-inspector">Hover a point for details.</div>
       <div id="chart-wait" class="chart"></div>
     </section>
-    <section class="card">
+    <section id="card-blended" class="card">
       <div id="note-blended" class="card-note"></div>
       <div id="inspector-blended" class="hover-inspector">Hover a point for details.</div>
       <div id="chart-blended" class="chart"></div>
     </section>
-    <section class="card">
+    <section id="card-capabilities" class="card">
       <div class="card-note">Top 25 models by average capability score across Artificial Analysis's 6 Capability Indexes.</div>
       <div id="chart-capabilities" class="chart" style="height:620px;"></div>
     </section>
-    <section class="card">
+    <section id="card-timeline" class="card">
       <div class="card-note">Release date vs. Intelligence Index with cumulative Intelligence frontier.</div>
       <div id="inspector-timeline" class="hover-inspector">Hover a point for details.</div>
       <div id="chart-timeline" class="chart"></div>
     </section>
-    <section class="card">
+    <section id="card-latency-cache" class="card">
       <div class="card-note">Top: Thinking wait (TTFT to TTFAT, top 15 slowest wait). Bottom: Prompt-cache discount % (top 15 with input &gt; $0).</div>
       <div id="chart-latency-cache" class="chart" style="height:820px;"></div>
     </section>
@@ -675,6 +716,38 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
     const TOP_FRONTIER_LABS = new Set(["OpenAI", "Anthropic", "Google", "DeepSeek", "Alibaba", "SpaceXAI", "Meta", "Z AI", "Mistral", "Kimi"]);
     const BIG3_LABS = new Set(["OpenAI", "Anthropic", "Google"]);
     const CUSTOM_PRESETS_KEY = "aa_free_tier_custom_presets_v1";
+    const THEME_STORAGE_KEY = "aa_free_tier_theme_v1";
+
+    function loadSavedTheme() {{
+      try {{
+        if (typeof localStorage === "undefined" || !localStorage) return null;
+        const t = localStorage.getItem(THEME_STORAGE_KEY);
+        return (t === "dark" || t === "light") ? t : null;
+      }} catch (_e) {{
+        return null;
+      }}
+    }}
+
+    function saveTheme(theme) {{
+      try {{
+        if (typeof localStorage === "undefined" || !localStorage) return;
+        localStorage.setItem(THEME_STORAGE_KEY, theme);
+      }} catch (_e) {{}}
+    }}
+
+    function removeExcludeTerm(rawVal, termToRemove) {{
+      const target = String(termToRemove || "").toLowerCase();
+      let removed = false;
+      const kept = [];
+      for (const t of parseExcludeTerms(rawVal)) {{
+        if (!removed && t === target) {{
+          removed = true;
+          continue;
+        }}
+        kept.push(t.includes(",") ? `"${{t}}"` : t);
+      }}
+      return kept.join(", ");
+    }}
 
     function loadCustomPresets() {{
       try {{
@@ -1337,13 +1410,29 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
       const toggleExclBtn = document.getElementById("toggle-exclusions");
       const exclPanel = document.getElementById("exclusion-panel");
       const provContainer = document.getElementById("provider-checkboxes");
+      const provSearchInput = document.getElementById("provider-search");
+      const creatorOverrideNote = document.getElementById("creator-override-note");
+      const activeFiltersBar = document.getElementById("active-filters-bar");
+      const modelCountBadge = document.getElementById("model-count-badge");
+      const toggleControlsBtn = document.getElementById("toggle-controls");
+      const controlsBar = document.getElementById("controls-bar");
+      const themeSel = document.getElementById("theme-toggle");
       const lastClickedEl = document.getElementById("last-clicked-action");
       const savePresetName = document.getElementById("save-preset-name");
       const savePresetBtn = document.getElementById("save-preset-btn");
       const deletePresetBtn = document.getElementById("delete-preset-btn");
 
-      const creators = [...new Set(PAYLOAD.rows.map(r => r.creator))].sort();
+      const savedTheme = loadSavedTheme();
+      if (savedTheme && themeSel) themeSel.value = savedTheme;
+
+      const creatorCounts = new Map();
+      for (const r of PAYLOAD.rows) {{
+        creatorCounts.set(r.creator, (creatorCounts.get(r.creator) || 0) + 1);
+      }}
+      const creators = [...creatorCounts.keys()].sort();
+      if (provSearchInput) provSearchInput.placeholder = `Filter ${{creators.length}} providers...`;
       const providerChecks = new Map();
+      const providerItems = [];
       for (const c of creators) {{
         const opt = document.createElement("option");
         opt.value = c;
@@ -1351,17 +1440,36 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
         creatorSel.appendChild(opt);
 
         const lbl = document.createElement("label");
+        lbl.className = "provider-pill";
         const cb = document.createElement("input");
         cb.type = "checkbox";
         cb.value = c;
         cb.checked = true;
         if (cb.addEventListener) cb.addEventListener("change", () => {{ clearCustomPresetIfSelected(); redraw(); }});
         if (lbl.appendChild) {{
+          const txt = ` ${{c}} (${{creatorCounts.get(c) || 0}})`;
           lbl.appendChild(cb);
-          lbl.appendChild(document.createTextNode ? document.createTextNode(" " + c) : Object.assign(document.createElement("span"), {{ textContent: " " + c }}));
+          lbl.appendChild(document.createTextNode ? document.createTextNode(txt) : Object.assign(document.createElement("span"), {{ textContent: txt }}));
           if (provContainer && provContainer.appendChild) provContainer.appendChild(lbl);
         }}
         providerChecks.set(c, cb);
+        providerItems.push({{ cb, lbl, nameLc: c.toLowerCase() }});
+      }}
+      if (provSearchInput && provSearchInput.addEventListener) {{
+        provSearchInput.addEventListener("input", () => {{
+          const q = (provSearchInput.value || "").trim().toLowerCase();
+          for (const item of providerItems) {{
+            item.lbl.hidden = Boolean(q && !item.nameLc.includes(q));
+          }}
+        }});
+      }}
+      if (toggleControlsBtn && toggleControlsBtn.addEventListener && controlsBar) {{
+        toggleControlsBtn.addEventListener("click", () => {{
+          const nextHidden = !controlsBar.hidden;
+          controlsBar.hidden = nextHidden;
+          if (toggleControlsBtn.setAttribute) toggleControlsBtn.setAttribute("aria-expanded", String(!nextHidden));
+          toggleControlsBtn.textContent = nextHidden ? "Show Filters" : "Hide Filters";
+        }});
       }}
 
       let customPresets = loadCustomPresets();
@@ -1480,6 +1588,51 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
         summaryEl.textContent =
           `II v${{PAYLOAD.intelligence_index_version}} · ${{chart1Plottable}} plotted (Chart 1) · ${{filtered.length}}/${{PAYLOAD.rows.length}} models · synced ${{formatSyncTime(PAYLOAD.synced_at)}}`;
         summaryEl.title = String(PAYLOAD.synced_at || "");
+        if (modelCountBadge) {{
+          modelCountBadge.textContent = `${{chart1Plottable}} plotted · ${{filtered.length}}/${{PAYLOAD.rows.length}} models`;
+        }}
+        if (deletePresetBtn) {{
+          deletePresetBtn.disabled = !(preset && preset.startsWith("custom:"));
+        }}
+        if (creatorOverrideNote) {{
+          if (creator !== "__ALL__" && excludedProviders.has(creator)) {{
+            creatorOverrideNote.textContent = `Note: "${{creator}}" is unchecked in Providers above.`;
+            creatorOverrideNote.hidden = false;
+          }} else {{
+            creatorOverrideNote.textContent = "";
+            creatorOverrideNote.hidden = true;
+          }}
+        }}
+        if (activeFiltersBar && activeFiltersBar.replaceChildren && document.createElement) {{
+          const chips = [];
+          const addChip = (label, onRemove) => {{
+            const chip = document.createElement("button");
+            chip.type = "button";
+            chip.className = "filter-chip";
+            chip.textContent = `× ${{label}}`;
+            if (chip.addEventListener) chip.addEventListener("click", onRemove);
+            chips.push(chip);
+          }};
+          if (creator !== "__ALL__") addChip(`Creator: ${{creator}}`, () => {{ creatorSel.value = "__ALL__"; redraw(); }});
+          if (minII > 0) addChip(`Min II: ${{minII}}+`, () => {{ document.getElementById("min-ii-filter").value = "0"; redraw(); }});
+          if (minDate) addChip(`Released >= ${{minDate}}`, () => {{ document.getElementById("date-filter").value = ""; redraw(); }});
+          if (search.trim()) addChip(`Search: ${{search.trim()}}`, () => {{ document.getElementById("search-filter").value = ""; redraw(); }});
+          if (preset !== "__NONE__") addChip(`Preset: ${{preset.startsWith("custom:") ? preset.slice(7) : preset}}`, () => {{
+            if (presetSel) presetSel.value = "__NONE__";
+            if (activeCustomPreset) {{ setExcludedProviders([]); if (excludeInput) excludeInput.value = ""; activeCustomPreset = null; }}
+            redraw();
+          }});
+          if (excludedProviders.size > 0) addChip(`Excluded providers (${{excludedProviders.size}})`, () => {{ clearCustomPresetIfSelected(); setExcludedProviders([]); redraw(); }});
+          for (const term of parseExcludeTerms(excludeTerms)) {{
+            addChip(`Hidden: ${{term}}`, () => {{
+              clearCustomPresetIfSelected();
+              if (excludeInput) excludeInput.value = removeExcludeTerm(excludeInput.value, term);
+              redraw();
+            }});
+          }}
+          activeFiltersBar.replaceChildren(...chips);
+          activeFiltersBar.hidden = chips.length === 0;
+        }}
 
         const showFamilyLines = document.getElementById("show-family-lines").checked;
         const tradeOpts = {{ search, labelMode, colorMode, tokens, onModelClick, showFamilyLines }};
@@ -1505,7 +1658,10 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
       }};
 
       for (const id of ["creator-filter", "date-filter", "scale-filter", "zero-filter", "color-mode", "label-mode", "wait-metric", "min-ii-filter", "theme-toggle", "show-family-lines"]) {{
-        document.getElementById(id).addEventListener("change", redraw);
+        document.getElementById(id).addEventListener("change", () => {{
+          if (id === "theme-toggle" && themeSel) saveTheme(themeSel.value || "dark");
+          redraw();
+        }});
       }}
       if (presetSel && presetSel.addEventListener) {{
         presetSel.addEventListener("change", () => {{
@@ -1583,10 +1739,16 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
         document.getElementById("wait-metric").value = "ttfat_s";
         document.getElementById("min-ii-filter").value = "0";
         document.getElementById("theme-toggle").value = "dark";
+        saveTheme("dark");
         document.getElementById("show-family-lines").checked = false;
         if (presetSel) presetSel.value = "__NONE__";
         activeCustomPreset = null;
         if (excludeInput) excludeInput.value = "";
+        if (provSearchInput) {{
+          provSearchInput.value = "";
+          for (const item of providerItems) item.lbl.hidden = false;
+        }}
+        if (savePresetName) savePresetName.value = "";
         setExcludedProviders([]);
         if (lastClickedEl) lastClickedEl.textContent = "";
         redraw();
