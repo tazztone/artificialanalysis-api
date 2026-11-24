@@ -139,8 +139,8 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
   <title>Artificial Analysis Free-Tier Charts (II v{title_ver})</title>
   <script src="{PLOTLY_CDN}"></script>
   <style>
-    :root {{ --bg:#0f172a; --card:#1e293b; --text:#e2e8f0; --muted:#94a3b8; --border:#334155; --accent:#38bdf8; --controls-bg:rgba(15,23,42,0.95); --btn-bg:#334155; --btn-text:#e2e8f0; }}
-    :root[data-theme="light"] {{ --bg:#f8fafc; --card:#ffffff; --text:#0f172a; --muted:#475569; --border:#cbd5e1; --accent:#0284c7; --controls-bg:rgba(248,250,252,0.95); --btn-bg:#e2e8f0; --btn-text:#0f172a; }}
+    :root {{ color-scheme: dark; --bg:#0f172a; --card:#1e293b; --text:#e2e8f0; --muted:#94a3b8; --border:#334155; --accent:#38bdf8; --controls-bg:rgba(15,23,42,0.95); --btn-bg:#334155; --btn-text:#e2e8f0; }}
+    :root[data-theme="light"] {{ color-scheme: light; --bg:#f8fafc; --card:#ffffff; --text:#0f172a; --muted:#475569; --border:#cbd5e1; --accent:#0284c7; --controls-bg:rgba(248,250,252,0.95); --btn-bg:#e2e8f0; --btn-text:#0f172a; }}
     * {{ box-sizing: border-box; }}
     body {{ margin:0; font-family: system-ui, -apple-system, sans-serif; background:var(--bg); color:var(--text); }}
     header {{ padding:16px 24px; border-bottom:1px solid var(--border); display:flex; flex-wrap:wrap; gap:12px; align-items:center; justify-content:space-between; }}
@@ -304,6 +304,7 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
           plotBg: "#ffffff",
           text: "#0f172a",
           muted: "#475569",
+          accent: "#0284c7",
           grid: "rgba(15,23,42,0.10)",
           markerStroke: "rgba(15, 23, 42, 0.28)",
           paretoLine: "#ea580c",
@@ -325,6 +326,7 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
         plotBg: "#0f172a",
         text: "#e2e8f0",
         muted: "#94a3b8",
+        accent: "#38bdf8",
         grid: "rgba(148,163,184,0.16)",
         markerStroke: "rgba(226, 232, 240, 0.45)",
         paretoLine: "#fb923c",
@@ -383,6 +385,14 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
       el.innerHTML = datum ? formatInspectorData(datum) : "Hover a point for details.";
     }}
 
+    function formatSyncTime(iso) {{
+      if (!iso) return "unknown";
+      const d = new Date(iso);
+      if (Number.isNaN(d.getTime())) return String(iso);
+      const pad = n => String(n).padStart(2, "0");
+      return `${{d.getUTCFullYear()}}-${{pad(d.getUTCMonth() + 1)}}-${{pad(d.getUTCDate())}} ${{pad(d.getUTCHours())}}:${{pad(d.getUTCMinutes())}} UTC`;
+    }}
+
     function baseLayout(tokens) {{
       return {{
         paper_bgcolor: tokens.paperBg,
@@ -390,6 +400,7 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
         font: {{ color: tokens.text }},
         margin: {{ l: 64, r: 28, t: 84, b: 56 }},
         hovermode: "closest",
+        modebar: {{ bgcolor: "transparent", color: tokens.muted, activecolor: tokens.accent }},
       }};
     }}
 
@@ -525,10 +536,42 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
       return idx % 2 === 0 ? "top center" : "bottom center";
     }}
 
-    function placeLabels(candidates, xKey, yKey, scale, bounds) {{
+    function offsetCoord(val, dNorm, min, max, isLog) {{
+      if (isLog) {{
+        const lSpan = (min > 0 && max > 0 && max !== min) ? (Math.log10(max) - Math.log10(min)) : 1;
+        return val * (10 ** (dNorm * lSpan));
+      }}
+      const span = max !== min ? (max - min) : 1;
+      return val + dNorm * span;
+    }}
+
+    const LABEL_DIRS = [
+      {{ pos: "top center", dx: 0, dy: 0.032, ax: 0, ay: 1 }},
+      {{ pos: "bottom center", dx: 0, dy: -0.032, ax: 0, ay: -1 }},
+      {{ pos: "top right", dx: 0.015, dy: 0.026, ax: 1, ay: 1 }},
+      {{ pos: "top left", dx: -0.015, dy: 0.026, ax: -1, ay: 1 }},
+      {{ pos: "bottom right", dx: 0.015, dy: -0.026, ax: 1, ay: -1 }},
+      {{ pos: "bottom left", dx: -0.015, dy: -0.026, ax: -1, ay: -1 }},
+      {{ pos: "middle right", dx: 0.022, dy: 0, ax: 1, ay: 0 }},
+      {{ pos: "middle left", dx: -0.022, dy: 0, ax: -1, ay: 0 }},
+    ];
+
+    function placeLabels(candidates, xKey, yKey, scale, bounds, allPoints) {{
       const isLog = scale === "log";
       const getX = bounds.plotX || (r => r[xKey]);
+      const pts = [];
+      for (const p of (allPoints || candidates)) {{
+        const px = getX(p);
+        const py = p[yKey];
+        if (px === null || px === undefined || py === null || py === undefined) continue;
+        if (isLog && px <= 0) continue;
+        pts.push({{
+          nx: normCoord(px, bounds.xMin, bounds.xMax, isLog),
+          ny: normCoord(py, bounds.yMin, bounds.yMax, false),
+        }});
+      }}
       const placed = [];
+      const placedBoxes = [];
       for (const r of candidates) {{
         const xv = getX(r);
         const yv = r[yKey];
@@ -536,16 +579,47 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
         if (isLog && xv <= 0) continue;
         const nx = normCoord(xv, bounds.xMin, bounds.xMax, isLog);
         const ny = normCoord(yv, bounds.yMin, bounds.yMax, false);
-        const overlaps = placed.some(p => Math.abs(nx - p.nx) <= 0.13 && Math.abs(ny - p.ny) <= 0.065);
-        if (overlaps) continue;
+        const label = shortLabel(r.name);
+        const w = Math.min(0.28, 0.045 + label.length * 0.0075);
+        const h = 0.044;
+
+        let order;
+        if (nx > 0.78) {{
+          order = [3, 5, 7, 0, 1, 2, 4, 6];
+        }} else if (nx < 0.12) {{
+          order = [2, 4, 6, 0, 1, 3, 5, 7];
+        }} else if (placed.length % 2 === 0) {{
+          order = [0, 1, 2, 3, 4, 5, 6, 7];
+        }} else {{
+          order = [1, 0, 4, 5, 2, 3, 6, 7];
+        }}
+
+        let chosen = null;
+        for (const dirIdx of order) {{
+          const d = LABEL_DIRS[dirIdx];
+          const x0 = d.ax === 1 ? nx + d.dx : d.ax === -1 ? nx + d.dx - w : nx + d.dx - w / 2;
+          const x1 = x0 + w;
+          const y0 = d.ay === 1 ? ny + d.dy : d.ay === -1 ? ny + d.dy - h : ny + d.dy - h / 2;
+          const y1 = y0 + h;
+          if (x0 < -0.06 || x1 > 1.08 || y0 < -0.10 || y1 > 1.12) continue;
+          const hitsBox = placedBoxes.some(b => !(x1 < b.x0 - 0.008 || x0 > b.x1 + 0.008 || y1 < b.y0 - 0.006 || y0 > b.y1 + 0.006));
+          if (hitsBox) continue;
+          const hitsDot = pts.some(pt => pt.nx >= x0 - 0.016 && pt.nx <= x1 + 0.016 && pt.ny >= y0 - 0.024 && pt.ny <= y1 + 0.024);
+          if (hitsDot) continue;
+          chosen = {{ d, box: {{ x0, x1, y0, y1 }} }};
+          break;
+        }}
+        if (!chosen) continue;
+
+        placedBoxes.push(chosen.box);
         placed.push({{
           row: r,
-          x: xv,
-          y: yv,
+          x: offsetCoord(xv, chosen.d.dx, bounds.xMin, bounds.xMax, isLog),
+          y: offsetCoord(yv, chosen.d.dy, bounds.yMin, bounds.yMax, false),
           nx,
           ny,
-          label: shortLabel(r.name),
-          textposition: edgeTextPos(nx, placed.length),
+          label,
+          textposition: chosen.d.pos,
         }});
       }}
       return placed;
@@ -935,7 +1009,7 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
             color: speedRows.map(r => r.output_tps),
             colorscale: tokens.plasma,
             showscale: speedRows.length > 0,
-            colorbar: {{ title: "tok/s" }},
+            colorbar: {{ title: "tok/s", thickness: 13, outlinewidth: 0 }},
             line: {{ width: 1, color: tokens.markerStroke }},
           }},
         }});
@@ -1004,7 +1078,7 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
             if (!seenIds.has(r.id)) {{ seenIds.add(r.id); autoCandidates.push(r); }}
           }}
         }}
-        const placed = placeLabels(autoCandidates, xKey, "intelligence_index", scale, bounds);
+        const placed = placeLabels(autoCandidates, xKey, "intelligence_index", scale, bounds, candidateRows);
         if (placed.length > 0) {{
           traces.push({{
             type: "scatter",
@@ -1022,7 +1096,14 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
       }}
       const xaxisCfg = {{ title: xLabel, type: scale, gridcolor: tokens.grid }};
       if (scale === "log" && plottedXs.length > 0) {{
-        const ticks = buildLogTicks(xMinPlot, xMaxPlot, isCostChart);
+        const posMinPlot = posRows.length > 0 ? Math.min(...posRows.map(r => r[xKey])) : xMinPlot;
+        const ticks = buildLogTicks(zeroRows.length > 0 ? posMinPlot : xMinPlot, xMaxPlot, isCostChart);
+        if (isCostChart && zeroRows.length > 0) {{
+          if (ticks.tickvals.length === 0 || (Math.log10(ticks.tickvals[0]) - Math.log10(logFloor)) >= 0.22) {{
+            ticks.tickvals.unshift(logFloor);
+            ticks.ticktext.unshift("$0");
+          }}
+        }}
         if (ticks.tickvals.length > 0) {{
           xaxisCfg.tickmode = "array";
           xaxisCfg.tickvals = ticks.tickvals;
@@ -1395,8 +1476,10 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
           r.intelligence_index !== null &&
           (includeZero ? r.cost_per_task >= 0 : r.cost_per_task > 0)
         ).length;
-        document.getElementById("summary-meta").textContent =
-          `II v${{PAYLOAD.intelligence_index_version}} · ${{chart1Plottable}} plotted (Chart 1) · ${{filtered.length}}/${{PAYLOAD.rows.length}} models · synced ${{PAYLOAD.synced_at}}`;
+        const summaryEl = document.getElementById("summary-meta");
+        summaryEl.textContent =
+          `II v${{PAYLOAD.intelligence_index_version}} · ${{chart1Plottable}} plotted (Chart 1) · ${{filtered.length}}/${{PAYLOAD.rows.length}} models · synced ${{formatSyncTime(PAYLOAD.synced_at)}}`;
+        summaryEl.title = String(PAYLOAD.synced_at || "");
 
         const showFamilyLines = document.getElementById("show-family-lines").checked;
         const tradeOpts = {{ search, labelMode, colorMode, tokens, onModelClick, showFamilyLines }};
