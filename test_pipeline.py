@@ -256,7 +256,16 @@ class ChartTests(unittest.TestCase):
             ):
                 self.assertIn(chart_id, html)
 
-    def _run_chart_js(self, models, *, scale="log", include_zero=True):
+    def _run_chart_js(
+        self,
+        models,
+        *,
+        scale="log",
+        include_zero=True,
+        pareto_labels=True,
+        search_filter="",
+        wait_metric="ttfat_s",
+    ):
         from build_charts import render_html
 
         if not shutil.which("node"):
@@ -296,6 +305,12 @@ els["scale-filter"] = mkEl("scale-filter");
 els["scale-filter"].value = {json.dumps(scale)};
 els["zero-filter"] = mkEl("zero-filter");
 els["zero-filter"].checked = {json.dumps(include_zero)};
+els["pareto-labels"] = mkEl("pareto-labels");
+els["pareto-labels"].checked = {json.dumps(pareto_labels)};
+els["search-filter"] = mkEl("search-filter");
+els["search-filter"].value = {json.dumps(search_filter)};
+els["wait-metric"] = mkEl("wait-metric");
+els["wait-metric"].value = {json.dumps(wait_metric)};
 const PLOTS = {{}};
 global.document = {{
   getElementById(id) {{ return els[id] || mkEl(id); }},
@@ -305,7 +320,15 @@ global.Plotly = {{
   newPlot(id, traces, layout) {{ PLOTS[id] = {{ traces, layout }}; }},
 }};
 {js}
-console.log(JSON.stringify({{ plots: PLOTS, notes: {{ cost: els["note-cost"].textContent, blended: els["note-blended"].textContent }} }}));
+console.log(JSON.stringify({{
+  plots: PLOTS,
+  summary_meta: els["summary-meta"].textContent,
+  notes: {{
+    cost: els["note-cost"].textContent,
+    wait: els["note-wait"].textContent,
+    blended: els["note-blended"].textContent
+  }}
+}}));
 """
         proc = subprocess.run(["node", "-e", harness], capture_output=True, text=True, check=True)
         return json.loads(proc.stdout)
@@ -418,6 +441,126 @@ console.log(JSON.stringify({{ plots: PLOTS, notes: {{ cost: els["note-cost"].tex
         self.assertEqual(f_a["y"], f_b["y"])
         self.assertEqual(f_a["x"], ["2026-09-01", "2026-10-01"])
         self.assertEqual(f_a["y"], [25.0, 25.0])
+
+    def test_null_output_tps_split_and_plasma_markers(self):
+        models = self._sample_models()
+        # Add a paid model with null performance_v3 (so output_tps is null, cost_per_task is > 0)
+        no_speed = {
+            "id": "no-speed",
+            "name": "No Speed Model",
+            "slug": "no-speed",
+            "release_date": "2026-09-15",
+            "model_creator": {"id": "c1", "name": "Acme"},
+            "evaluations": {"artificial_analysis_intelligence_index": 28.0},
+            "artificial_analysis_intelligence_index_cost": {
+                "total_cost": 100.0,
+                "cost_per_task": {"total_cost": 0.5},
+            },
+            "pricing": {"price_1m_input_tokens": 1.0, "price_1m_output_tokens": 2.0},
+            "performance_v3": None,
+        }
+        res = self._run_chart_js(models + [no_speed])
+        traces = res["plots"]["chart-cost"]["traces"]
+        main_trace = [t for t in traces if t.get("name") == "Models"][0]
+        self.assertEqual(main_trace["marker"]["colorscale"], "Plasma")
+        self.assertEqual(main_trace["marker"]["size"], 10)
+        self.assertAlmostEqual(main_trace["marker"]["opacity"], 0.86)
+        self.assertEqual(main_trace["marker"]["line"]["color"], "rgba(226, 232, 240, 0.45)")
+        self.assertNotIn(None, main_trace["marker"]["color"])
+
+        no_speed_trace = [t for t in traces if t.get("name") == "No speed data"]
+        self.assertEqual(len(no_speed_trace), 1)
+        self.assertEqual(no_speed_trace[0]["x"], [0.5])
+        self.assertEqual(no_speed_trace[0]["y"], [28.0])
+
+    def test_pareto_labels_toggle(self):
+        models = self._sample_models()
+        res_on = self._run_chart_js(models, pareto_labels=True)
+        pareto_on = [t for t in res_on["plots"]["chart-cost"]["traces"] if "Pareto" in t.get("name", "")][0]
+        self.assertEqual(pareto_on["mode"], "lines+markers+text")
+        self.assertTrue(pareto_on.get("text"))
+        self.assertTrue(pareto_on.get("textposition"))
+
+        res_off = self._run_chart_js(models, pareto_labels=False)
+        pareto_off = [t for t in res_off["plots"]["chart-cost"]["traces"] if "Pareto" in t.get("name", "")][0]
+        self.assertEqual(pareto_off["mode"], "lines+markers")
+
+    def test_search_filter_dims_non_matching_markers(self):
+        models = self._sample_models()
+        extra = {
+            "id": "other-model",
+            "name": "Other Alpha",
+            "slug": "other-alpha",
+            "release_date": "2026-09-10",
+            "model_creator": {"id": "c2", "name": "Beta"},
+            "evaluations": {"artificial_analysis_intelligence_index": 25.0},
+            "artificial_analysis_intelligence_index_cost": {"total_cost": 50.0, "cost_per_task": {"total_cost": 0.4}},
+            "pricing": {"price_1m_input_tokens": 0.5, "price_1m_output_tokens": 1.0},
+            "performance_v3": {
+                "mean_output_tokens_per_second": 40.0,
+                "mean_time_to_first_token_seconds": 1.0,
+                "mean_time_to_first_answer_token_seconds": 2.0,
+            },
+        }
+        res = self._run_chart_js(models + [extra], search_filter="Paid")
+        main_trace = [t for t in res["plots"]["chart-cost"]["traces"] if t.get("name") == "Models"][0]
+        opacities = main_trace["marker"]["opacity"]
+        self.assertIsInstance(opacities, list)
+        self.assertIn(0.16, opacities)
+        self.assertTrue(any(o >= 0.86 for o in opacities))
+
+    def test_wait_metric_toggle_est_500_tok_s(self):
+        models = self._sample_models()
+        res_ttfat = self._run_chart_js(models, wait_metric="ttfat_s")
+        wait_ttfat = [t for t in res_ttfat["plots"]["chart-wait"]["traces"] if t.get("name") == "Models"][0]
+        self.assertEqual(wait_ttfat["x"], [6.5])
+
+        res_est = self._run_chart_js(models, wait_metric="est_500_tok_s")
+        wait_est = [t for t in res_est["plots"]["chart-wait"]["traces"] if t.get("name") == "Models"][0]
+        # 6.5 + 500 / 90.0 = 12.0555...
+        self.assertAlmostEqual(wait_est["x"][0], 6.5 + 500.0 / 90.0, places=4)
+        self.assertIn("500", res_est["plots"]["chart-wait"]["layout"]["title"]["text"])
+        self.assertIn("500", res_est["notes"]["wait"])
+
+    def test_layout_spacing_ticks_and_html_heights(self):
+        from build_charts import render_html
+
+        models = self._sample_models()
+        res = self._run_chart_js(models, scale="log")
+        cost_layout = res["plots"]["chart-cost"]["layout"]
+        self.assertEqual(cost_layout["title"]["x"], 0)
+        self.assertAlmostEqual(cost_layout["title"]["y"], 0.96)
+        self.assertGreaterEqual(cost_layout["margin"]["t"], 76)
+        self.assertEqual(cost_layout["xaxis"]["dtick"], 1)
+        self.assertEqual(cost_layout["xaxis"]["tickprefix"], "$")
+        self.assertEqual(cost_layout["xaxis"]["gridcolor"], "rgba(148,163,184,0.16)")
+
+        wait_layout = res["plots"]["chart-wait"]["layout"]
+        self.assertEqual(wait_layout["xaxis"]["ticksuffix"], "s")
+
+        cap_layout = res["plots"]["chart-capabilities"]["layout"]
+        self.assertTrue(cap_layout["yaxis"]["automargin"])
+        lat_layout = res["plots"]["chart-latency-cache"]["layout"]
+        self.assertTrue(lat_layout["yaxis"]["automargin"])
+
+        self.assertIn("plotted", res["summary_meta"].lower())
+
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / "charts.html"
+            render_html(
+                {
+                    "synced_at": "2026-11-24T15:00:00+00:00",
+                    "tier": "free",
+                    "intelligence_index_version": 5,
+                    "count": len(models),
+                    "data": models,
+                },
+                out_path=out,
+            )
+            html = out.read_text(encoding="utf-8")
+            self.assertIn("Include $0 models (cost charts)", html)
+            self.assertIn('id="chart-capabilities" class="chart" style="height:620px;"', html)
+            self.assertIn('id="chart-latency-cache" class="chart" style="height:820px;"', html)
 
 
 if __name__ == "__main__":

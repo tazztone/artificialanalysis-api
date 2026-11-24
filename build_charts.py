@@ -133,7 +133,7 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
     .meta {{ font-size:0.85rem; color:var(--muted); }}
     .controls {{ position:sticky; top:0; z-index:10; background:rgba(15,23,42,0.95); backdrop-filter:blur(6px); padding:10px 24px; border-bottom:1px solid var(--border); display:flex; flex-wrap:wrap; gap:14px; align-items:center; font-size:0.85rem; }}
     .controls label {{ display:flex; align-items:center; gap:6px; }}
-    select, input[type="date"] {{ background:var(--card); color:var(--text); border:1px solid var(--border); border-radius:6px; padding:4px 8px; }}
+    select, input[type="date"], input[type="search"] {{ background:var(--card); color:var(--text); border:1px solid var(--border); border-radius:6px; padding:4px 8px; }}
     main {{ padding:20px 24px; display:grid; grid-template-columns:1fr; gap:20px; max-width:1400px; margin:0 auto; }}
     .card {{ background:var(--card); border:1px solid var(--border); border-radius:10px; padding:14px; }}
     .card-note {{ font-size:0.8rem; color:var(--muted); margin:4px 0 8px; }}
@@ -162,7 +162,17 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
         <option value="linear">Linear</option>
       </select>
     </label>
-    <label><input id="zero-filter" type="checkbox" checked /> Include $0 models</label>
+    <label>Search:
+      <input id="search-filter" type="search" placeholder="Model or creator..." />
+    </label>
+    <label>Wait metric:
+      <select id="wait-metric">
+        <option value="ttfat_s" selected>TTFAT (s)</option>
+        <option value="est_500_tok_s">Est. 500-tok (s)</option>
+      </select>
+    </label>
+    <label><input id="zero-filter" type="checkbox" checked /> Include $0 models (cost charts)</label>
+    <label><input id="pareto-labels" type="checkbox" checked /> Pareto labels</label>
     <button id="reset-filters" type="button" style="background:#334155;color:#e2e8f0;border:0;border-radius:6px;padding:5px 10px;cursor:pointer;">Reset</button>
   </section>
   <main>
@@ -171,7 +181,7 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
       <div id="chart-cost" class="chart"></div>
     </section>
     <section class="card">
-      <div class="card-note">Free-tier proxy for task wall time: Time to First Answer Token (TTFAT) vs. Intelligence vs. Output Speed.</div>
+      <div id="note-wait" class="card-note">Free-tier proxy for task wall time: Time to First Answer Token (TTFAT) vs. Intelligence vs. Output Speed.</div>
       <div id="chart-wait" class="chart"></div>
     </section>
     <section class="card">
@@ -180,7 +190,7 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
     </section>
     <section class="card">
       <div class="card-note">Top 25 models by average capability score across Artificial Analysis's 6 Capability Indexes.</div>
-      <div id="chart-capabilities" class="chart"></div>
+      <div id="chart-capabilities" class="chart" style="height:620px;"></div>
     </section>
     <section class="card">
       <div class="card-note">Release date vs. Intelligence Index with cumulative Intelligence frontier.</div>
@@ -188,7 +198,7 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
     </section>
     <section class="card">
       <div class="card-note">Top: Thinking wait (TTFT to TTFAT, top 15 slowest wait). Bottom: Prompt-cache discount % (top 15 with input &gt; $0).</div>
-      <div id="chart-latency-cache" class="chart" style="height:760px;"></div>
+      <div id="chart-latency-cache" class="chart" style="height:820px;"></div>
     </section>
   </main>
   <footer>
@@ -198,13 +208,17 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
   <script id="aa-data" type="application/json">{safe_json}</script>
   <script>
     const PAYLOAD = JSON.parse(document.getElementById("aa-data").textContent);
+    const GRID_COLOR = "rgba(148,163,184,0.16)";
     const BASE_LAYOUT = {{
       paper_bgcolor: "rgba(0,0,0,0)",
       plot_bgcolor: "#0f172a",
       font: {{ color: "#e2e8f0" }},
-      margin: {{ l: 64, r: 28, t: 44, b: 56 }},
+      margin: {{ l: 64, r: 28, t: 84, b: 56 }},
       hovermode: "closest",
     }};
+    function titleObj(text) {{
+      return {{ text, x: 0, y: 0.96, xanchor: "left", yanchor: "top" }};
+    }}
 
     function paretoFrontier(points, xKey, yKey) {{
       const valid = points
@@ -226,8 +240,14 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
       return `<b>${{r.name}}</b> (${{r.creator}})<br>Released: ${{r.release_date || "n/a"}}<br>Intelligence: ${{fmt(r.intelligence_index)}}<br>Cost/Task: $${{fmt(r.cost_per_task)}}<br>Blended 3:1: $${{fmt(r.blended_price_3_to_1)}}/1M<br>Speed: ${{fmt(r.output_tps, " tok/s")}}<br>TTFAT: ${{fmt(r.ttfat_s, "s")}} (TTFT ${{fmt(r.ttft_s, "s")}})`;
     }}
 
-    function renderTradeoff(divId, noteId, rows, xKey, xLabel, title, scale, includeZero, isCostChart = true) {{
-      const withMetrics = rows.filter(r => r[xKey] !== null && r.intelligence_index !== null && r[xKey] >= 0);
+    function renderTradeoff(divId, noteId, rows, xKey, xLabel, title, scale, includeZero, isCostChart = true, opts = {{}}) {{
+      const search = (opts.search || "").trim().toLowerCase();
+      const showParetoLabels = opts.paretoLabels !== false;
+      const customNote = opts.customNote || null;
+      const matches = r => !search || r.name.toLowerCase().includes(search) || r.creator.toLowerCase().includes(search);
+      const pointOpacity = list => search ? list.map(r => matches(r) ? 0.95 : 0.16) : 0.86;
+
+      const withMetrics = rows.filter(r => r[xKey] !== null && r[xKey] !== undefined && r.intelligence_index !== null && r[xKey] >= 0);
       const posRows = withMetrics.filter(r => r[xKey] > 0);
       const zeroRows = isCostChart && includeZero ? withMetrics.filter(r => r[xKey] === 0) : [];
       const candidateRows = isCostChart ? (includeZero ? withMetrics : posRows) : (scale === "log" ? posRows : withMetrics);
@@ -235,37 +255,58 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
       const logFloor = posRows.length > 0 ? Math.min(...posRows.map(r => r[xKey])) * 0.35 : 0.0001;
       const plotX = r => (scale === "log" && r[xKey] === 0) ? logFloor : r[xKey];
       const mainRows = isCostChart ? posRows : candidateRows;
+      const speedRows = mainRows.filter(r => r.output_tps !== null && r.output_tps !== undefined);
+      const noSpeedRows = mainRows.filter(r => r.output_tps === null || r.output_tps === undefined);
 
       if (noteId) {{
         const noteEl = document.getElementById(noteId);
-        if (zeroRows.length > 0 && scale === "log") {{
+        if (customNote) {{
+          noteEl.textContent = customNote;
+        }} else if (zeroRows.length > 0 && scale === "log") {{
           noteEl.textContent = `${{mainRows.length}} paid + ${{zeroRows.length}} $0 models (plotted at left-edge log floor); ${{frontier.length}} on Pareto frontier.`;
         }} else {{
           noteEl.textContent = `${{mainRows.length + zeroRows.length}} models plotted (${{frontier.length}} on Pareto frontier).`;
         }}
       }}
 
-      const colors = mainRows.map(r => r.output_tps);
-      const sizes = mainRows.map(r => r.output_tps ? Math.max(8, Math.min(24, 6 + Math.sqrt(r.output_tps))) : 9);
       const traces = [
         {{
           type: "scatter",
           mode: "markers",
           name: "Models",
-          x: mainRows.map(r => r[xKey]),
-          y: mainRows.map(r => r.intelligence_index),
-          text: mainRows.map(hoverText),
+          x: speedRows.map(r => r[xKey]),
+          y: speedRows.map(r => r.intelligence_index),
+          text: speedRows.map(hoverText),
           hovertemplate: "%{{text}}<extra></extra>",
           marker: {{
-            size: sizes,
-            color: colors,
-            colorscale: "Viridis",
+            size: 10,
+            opacity: pointOpacity(speedRows),
+            color: speedRows.map(r => r.output_tps),
+            colorscale: "Plasma",
             showscale: true,
             colorbar: {{ title: "tok/s" }},
-            line: {{ width: 1, color: "#0f172a" }},
+            line: {{ width: 1, color: "rgba(226, 232, 240, 0.45)" }},
           }},
         }},
       ];
+      if (noSpeedRows.length > 0) {{
+        traces.push({{
+          type: "scatter",
+          mode: "markers",
+          name: "No speed data",
+          x: noSpeedRows.map(r => r[xKey]),
+          y: noSpeedRows.map(r => r.intelligence_index),
+          text: noSpeedRows.map(hoverText),
+          hovertemplate: "%{{text}}<extra></extra>",
+          marker: {{
+            size: 10,
+            symbol: "circle-open",
+            color: "#94a3b8",
+            opacity: pointOpacity(noSpeedRows),
+            line: {{ width: 1.5, color: "#94a3b8" }},
+          }},
+        }});
+      }}
       if (zeroRows.length > 0) {{
         traces.push({{
           type: "scatter",
@@ -275,26 +316,41 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
           y: zeroRows.map(r => r.intelligence_index),
           text: zeroRows.map(hoverText),
           hovertemplate: "%{{text}}<extra></extra>",
-          marker: {{ size: 11, symbol: "diamond", color: "#22d3ee", line: {{ width: 1, color: "#0f172a" }} }},
+          marker: {{
+            size: 11,
+            symbol: "diamond",
+            color: "#22d3ee",
+            opacity: pointOpacity(zeroRows),
+            line: {{ width: 1, color: "#0f172a" }},
+          }},
         }});
       }}
       traces.push({{
         type: "scatter",
-        mode: "lines+markers",
+        mode: showParetoLabels ? "lines+markers+text" : "lines+markers",
         name: "Pareto Frontier",
         x: frontier.map(plotX),
         y: frontier.map(r => r.intelligence_index),
-        text: frontier.map(r => `<b>Pareto:</b> ${{r.name}}`),
-        hovertemplate: "%{{text}}<extra></extra>",
+        text: showParetoLabels ? frontier.map(r => r.name) : frontier.map(r => `<b>Pareto:</b> ${{r.name}}`),
+        textposition: showParetoLabels ? frontier.map((_, i) => (i % 2 === 0 ? "top center" : "bottom center")) : undefined,
+        textfont: showParetoLabels ? {{ size: 10, color: "#fdba74" }} : undefined,
+        hovertext: frontier.map(r => `<b>Pareto:</b> ${{r.name}}`),
+        hovertemplate: "%{{hovertext}}<extra></extra>",
         line: {{ color: "#f97316", width: 2, dash: "dash" }},
         marker: {{ size: 7, color: "#f97316" }},
       }});
+      const xaxisCfg = {{ title: xLabel, type: scale, gridcolor: GRID_COLOR }};
+      if (scale === "log") {{
+        xaxisCfg.dtick = 1;
+        if (isCostChart) xaxisCfg.tickprefix = "$";
+        else xaxisCfg.ticksuffix = "s";
+      }}
       Plotly.newPlot(divId, traces, {{
         ...BASE_LAYOUT,
-        title,
-        xaxis: {{ title: xLabel, type: scale, gridcolor: "#1e293b" }},
-        yaxis: {{ title: "Intelligence Index", gridcolor: "#1e293b" }},
-        legend: {{ orientation: "h", y: 1.08 }},
+        title: titleObj(title),
+        xaxis: xaxisCfg,
+        yaxis: {{ title: "Intelligence Index", gridcolor: GRID_COLOR }},
+        legend: {{ orientation: "h", x: 0, y: 1.02, xanchor: "left", yanchor: "bottom" }},
       }}, {{ responsive: true }});
     }}
 
@@ -318,8 +374,9 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
         hoverongaps: false,
       }}], {{
         ...BASE_LAYOUT,
-        title: "6-Domain Capability Indexes (Top 25 Models)",
-        margin: {{ l: 210, r: 28, t: 44, b: 80 }},
+        title: titleObj("6-Domain Capability Indexes (Top 25 Models)"),
+        margin: {{ l: 210, r: 28, t: 84, b: 80 }},
+        yaxis: {{ automargin: true }},
       }}, {{ responsive: true }});
     }}
 
@@ -371,9 +428,10 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
       }});
       Plotly.newPlot("chart-timeline", traces, {{
         ...BASE_LAYOUT,
-        title: "Intelligence Frontier Over Time",
-        xaxis: {{ title: "Release Date", gridcolor: "#1e293b" }},
-        yaxis: {{ title: "Intelligence Index", gridcolor: "#1e293b" }},
+        title: titleObj("Intelligence Frontier Over Time"),
+        xaxis: {{ title: "Release Date", gridcolor: GRID_COLOR }},
+        yaxis: {{ title: "Intelligence Index", gridcolor: GRID_COLOR }},
+        legend: {{ orientation: "h", x: 0, y: 1.02, xanchor: "left", yanchor: "bottom" }},
       }}, {{ responsive: true }});
     }}
 
@@ -423,13 +481,13 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
       Plotly.newPlot("chart-latency-cache", traces, {{
         ...BASE_LAYOUT,
         barmode: "stack",
-        title: "Thinking Wait Breakdown (Top 15 Thinking Wait) & Prompt-Cache Discount %",
-        margin: {{ l: 220, r: 28, t: 56, b: 52 }},
-        xaxis: {{ domain: [0, 1], anchor: "y", title: "Seconds", gridcolor: "#1e293b" }},
-        yaxis: {{ domain: [0.56, 1], anchor: "x" }},
-        xaxis2: {{ domain: [0, 1], anchor: "y2", title: "Cache Discount (%)", gridcolor: "#1e293b" }},
-        yaxis2: {{ domain: [0, 0.42], anchor: "x2" }},
-        legend: {{ orientation: "h", y: 1.05 }},
+        title: titleObj("Thinking Wait Breakdown (Top 15 Thinking Wait) & Prompt-Cache Discount %"),
+        margin: {{ l: 220, r: 28, t: 88, b: 52 }},
+        xaxis: {{ domain: [0, 1], anchor: "y", title: "Seconds", gridcolor: GRID_COLOR }},
+        yaxis: {{ domain: [0.56, 1], anchor: "x", automargin: true }},
+        xaxis2: {{ domain: [0, 1], anchor: "y2", title: "Cache Discount (%)", gridcolor: GRID_COLOR }},
+        yaxis2: {{ domain: [0, 0.42], anchor: "x2", automargin: true }},
+        legend: {{ orientation: "h", x: 0, y: 1.02, xanchor: "left", yanchor: "bottom" }},
       }}, {{ responsive: true }});
     }}
 
@@ -448,30 +506,60 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
         const minDate = document.getElementById("date-filter").value;
         const scale = document.getElementById("scale-filter").value;
         const includeZero = document.getElementById("zero-filter").checked;
-        const filtered = PAYLOAD.rows.filter(r => {{
-          if (creator !== "__ALL__" && r.creator !== creator) return false;
-          if (minDate && (!r.release_date || r.release_date < minDate)) return false;
-          return true;
-        }});
+        const paretoLabels = document.getElementById("pareto-labels").checked;
+        const search = document.getElementById("search-filter").value;
+        const waitMetric = document.getElementById("wait-metric").value;
+        const filtered = PAYLOAD.rows
+          .filter(r => {{
+            if (creator !== "__ALL__" && r.creator !== creator) return false;
+            if (minDate && (!r.release_date || r.release_date < minDate)) return false;
+            return true;
+          }})
+          .map(r => ({{
+            ...r,
+            est_500_tok_s: (r.ttfat_s !== null && r.output_tps !== null && r.output_tps > 0)
+              ? (r.ttfat_s + 500 / r.output_tps)
+              : null,
+          }}));
+        const chart1Plottable = filtered.filter(r =>
+          r.cost_per_task !== null &&
+          r.intelligence_index !== null &&
+          (includeZero ? r.cost_per_task >= 0 : r.cost_per_task > 0)
+        ).length;
         document.getElementById("summary-meta").textContent =
-          `II v${{PAYLOAD.intelligence_index_version}} · ${{filtered.length}}/${{PAYLOAD.rows.length}} models · synced ${{PAYLOAD.synced_at}}`;
+          `II v${{PAYLOAD.intelligence_index_version}} · ${{chart1Plottable}} plotted (Chart 1) · ${{filtered.length}}/${{PAYLOAD.rows.length}} models · synced ${{PAYLOAD.synced_at}}`;
 
-        renderTradeoff("chart-cost", "note-cost", filtered, "cost_per_task", "Cost per Task (USD)", "Intelligence Index vs. Cost per Task vs. Output Speed", scale, includeZero, true);
-        renderTradeoff("chart-wait", null, filtered, "ttfat_s", "Mean Time to First Answer Token (s)", "Intelligence Index vs. Wait Time (TTFAT) vs. Output Speed", scale, includeZero, false);
-        renderTradeoff("chart-blended", "note-blended", filtered, "blended_price_3_to_1", "Blended 3:1 Price ($ / 1M tokens)", "Intelligence Index vs. Blended 3:1 Price vs. Output Speed", scale, includeZero, true);
+        const tradeOpts = {{ search, paretoLabels }};
+        renderTradeoff("chart-cost", "note-cost", filtered, "cost_per_task", "Cost per Task (USD)", "Intelligence Index vs. Cost per Task vs. Output Speed", scale, includeZero, true, tradeOpts);
+
+        const isEst500 = waitMetric === "est_500_tok_s";
+        const waitXLabel = isEst500 ? "Est. 500-Token Response Time (s)" : "Mean Time to First Answer Token (s)";
+        const waitTitle = isEst500
+          ? "Intelligence Index vs. Est. 500-Token Time vs. Output Speed"
+          : "Intelligence Index vs. Wait Time (TTFAT) vs. Output Speed";
+        const waitNote = isEst500
+          ? "Client-side 500-token estimate per AA convention: TTFAT + 500 / output_tps (requires both TTFAT and output_tps)."
+          : "Free-tier proxy for task wall time: Time to First Answer Token (TTFAT) vs. Intelligence vs. Output Speed.";
+        renderTradeoff("chart-wait", "note-wait", filtered, waitMetric, waitXLabel, waitTitle, scale, includeZero, false, {{ ...tradeOpts, customNote: waitNote }});
+
+        renderTradeoff("chart-blended", "note-blended", filtered, "blended_price_3_to_1", "Blended 3:1 Price ($ / 1M tokens)", "Intelligence Index vs. Blended 3:1 Price vs. Output Speed", scale, includeZero, true, tradeOpts);
         renderCapabilities(filtered);
         renderTimeline(filtered);
         renderLatencyAndCache(filtered);
       }};
 
-      for (const id of ["creator-filter", "date-filter", "scale-filter", "zero-filter"]) {{
+      for (const id of ["creator-filter", "date-filter", "scale-filter", "zero-filter", "pareto-labels", "wait-metric"]) {{
         document.getElementById(id).addEventListener("change", redraw);
       }}
+      document.getElementById("search-filter").addEventListener("input", redraw);
       document.getElementById("reset-filters").addEventListener("click", () => {{
         creatorSel.value = "__ALL__";
         document.getElementById("date-filter").value = "";
         document.getElementById("scale-filter").value = "log";
         document.getElementById("zero-filter").checked = true;
+        document.getElementById("pareto-labels").checked = true;
+        document.getElementById("search-filter").value = "";
+        document.getElementById("wait-metric").value = "ttfat_s";
         redraw();
       }});
       redraw();
