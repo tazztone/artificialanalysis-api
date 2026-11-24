@@ -699,36 +699,42 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
       if (!gd || typeof gd.on !== "function") return;
       gd.__aaHoverState = hoverState;
       gd.__aaOnModelClick = onModelClick;
-      if (!gd.__aaHandlersBound) {{
-        gd.__aaHandlersBound = true;
-        gd.on("plotly_hover", ev => {{
-          const pt = ev && ev.points && ev.points[0];
-          const datum = pt && pt.customdata;
-          if (datum) setInspector(divId, datum);
-          if (!datum || !datum.familyKey || !gd.__aaHoverState) return;
-          const upd = computeFamilyHoverUpdate(gd.__aaHoverState, datum);
-          if (typeof Plotly !== "undefined" && typeof Plotly.restyle === "function") {{
-            Plotly.restyle(gd, {{ "marker.opacity": upd.opacities }}, upd.traceIndices);
-            Plotly.restyle(gd, {{ x: [upd.lineX], y: [upd.lineY], visible: [upd.lineVisible] }}, [gd.__aaHoverState.hoverLineTraceIdx]);
-          }}
-        }});
-        gd.on("plotly_unhover", () => {{
-          setInspector(divId, null);
-          if (!gd.__aaHoverState) return;
-          const upd = computeFamilyHoverUpdate(gd.__aaHoverState, null);
-          if (typeof Plotly !== "undefined" && typeof Plotly.restyle === "function") {{
-            Plotly.restyle(gd, {{ "marker.opacity": upd.opacities }}, upd.traceIndices);
-            Plotly.restyle(gd, {{ x: [[]], y: [[]], visible: [false] }}, [gd.__aaHoverState.hoverLineTraceIdx]);
-          }}
-        }});
-        gd.on("plotly_click", ev => {{
-          const pt = ev && ev.points && ev.points[0];
-          const datum = pt && pt.customdata;
-          if (datum && typeof gd.__aaOnModelClick === "function") {{
-            gd.__aaOnModelClick(datum);
-          }}
-        }});
+      if (typeof gd.removeAllListeners === "function") {{
+        gd.removeAllListeners("plotly_hover");
+        gd.removeAllListeners("plotly_unhover");
+        gd.removeAllListeners("plotly_click");
       }}
+      gd.on("plotly_hover", ev => {{
+        const pt = ev && ev.points && ev.points[0];
+        const datum = pt && pt.customdata;
+        if (datum) setInspector(divId, datum);
+        if (!datum || !datum.familyKey || !gd.__aaHoverState) return;
+        const upd = computeFamilyHoverUpdate(gd.__aaHoverState, datum);
+        if (typeof Plotly !== "undefined" && typeof Plotly.restyle === "function") {{
+          if (upd.traceIndices.length > 0) {{
+            Plotly.restyle(gd, {{ "marker.opacity": upd.opacities }}, upd.traceIndices);
+          }}
+          Plotly.restyle(gd, {{ x: [upd.lineX], y: [upd.lineY], visible: [upd.lineVisible] }}, [gd.__aaHoverState.hoverLineTraceIdx]);
+        }}
+      }});
+      gd.on("plotly_unhover", () => {{
+        setInspector(divId, null);
+        if (!gd.__aaHoverState) return;
+        const upd = computeFamilyHoverUpdate(gd.__aaHoverState, null);
+        if (typeof Plotly !== "undefined" && typeof Plotly.restyle === "function") {{
+          if (upd.traceIndices.length > 0) {{
+            Plotly.restyle(gd, {{ "marker.opacity": upd.opacities }}, upd.traceIndices);
+          }}
+          Plotly.restyle(gd, {{ x: [[]], y: [[]], visible: [false] }}, [gd.__aaHoverState.hoverLineTraceIdx]);
+        }}
+      }});
+      gd.on("plotly_click", ev => {{
+        const pt = ev && ev.points && ev.points[0];
+        const datum = pt && pt.customdata;
+        if (datum && typeof gd.__aaOnModelClick === "function") {{
+          gd.__aaOnModelClick(datum);
+        }}
+      }});
     }}
 
     function renderTradeoff(divId, noteId, rows, xKey, xLabel, title, scale, includeZero, isCostChart = true, opts = {{}}) {{
@@ -1068,7 +1074,7 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
       }}, {{ responsive: true }});
     }}
 
-    function renderTimeline(rows, tokens) {{
+    function renderTimeline(rows, tokens, onModelClick) {{
       const valid = rows
         .filter(r => r.release_date && r.intelligence_index !== null)
         .sort((a, b) => a.release_date.localeCompare(b.release_date) || (a.intelligence_index - b.intelligence_index) || a.name.localeCompare(b.name));
@@ -1132,13 +1138,24 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
         legend: {{ orientation: "h", x: 0, y: 1.02, xanchor: "left", yanchor: "bottom" }},
       }}, {{ responsive: true }});
       const tgd = document.getElementById("chart-timeline");
-      if (tgd && typeof tgd.on === "function" && !tgd.__aaInspectorBound) {{
-        tgd.__aaInspectorBound = true;
+      if (tgd && typeof tgd.on === "function") {{
+        if (typeof tgd.removeAllListeners === "function") {{
+          tgd.removeAllListeners("plotly_hover");
+          tgd.removeAllListeners("plotly_unhover");
+          tgd.removeAllListeners("plotly_click");
+        }}
         tgd.on("plotly_hover", ev => {{
           const pt = ev && ev.points && ev.points[0];
           if (pt && pt.customdata) setInspector("chart-timeline", pt.customdata);
         }});
         tgd.on("plotly_unhover", () => setInspector("chart-timeline", null));
+        tgd.on("plotly_click", ev => {{
+          const pt = ev && ev.points && ev.points[0];
+          const datum = pt && pt.customdata;
+          if (datum && typeof onModelClick === "function") {{
+            onModelClick(datum);
+          }}
+        }});
       }}
     }}
 
@@ -1284,6 +1301,7 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
                   : modelName;
               }}
               redraw();
+              if (lastClickedEl.replaceChildren) lastClickedEl.replaceChildren();
             }});
           }}
           lastClickedEl.replaceChildren(btn);
@@ -1356,8 +1374,11 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
 
         renderTradeoff("chart-blended", "note-blended", filtered, "blended_price_3_to_1", "Blended 3:1 Price ($ / 1M tokens)", "Intelligence Index vs. Blended 3:1 Price vs. Output Speed", scale, includeZero, true, tradeOpts);
         renderCapabilities(filtered, tokens);
-        renderTimeline(filtered, tokens);
+        renderTimeline(filtered, tokens, onModelClick);
         renderLatencyAndCache(filtered, tokens);
+        for (const id of ["chart-cost", "chart-wait", "chart-blended", "chart-timeline"]) {{
+          setInspector(id, null);
+        }}
       }};
 
       for (const id of ["creator-filter", "date-filter", "scale-filter", "zero-filter", "color-mode", "label-mode", "wait-metric", "min-ii-filter", "theme-toggle", "show-family-lines"]) {{

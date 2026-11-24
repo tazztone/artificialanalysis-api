@@ -324,7 +324,10 @@ function mkEl(id) {{
   return els[id] = els[id] || {{
     id, value: "", checked: true, textContent: "", children: [], listeners: {{}},
     appendChild(c) {{ this.children.push(c); }},
-    addEventListener(ev, fn) {{ (this.listeners[ev] = this.listeners[ev] || []).push(fn); }}
+    replaceChildren(...nodes) {{ this.children = nodes; }},
+    addEventListener(ev, fn) {{ (this.listeners[ev] = this.listeners[ev] || []).push(fn); }},
+    on(ev, fn) {{ (this.listeners[ev] = this.listeners[ev] || []).push(fn); }},
+    removeAllListeners(ev) {{ if (ev) delete this.listeners[ev]; else this.listeners = {{}}; }}
   }};
 }}
 els["aa-data"] = {{ textContent: DATA_TEXT }};
@@ -358,10 +361,14 @@ const docAttrs = {{}};
 global.document = {{
   documentElement: {{ setAttribute(k, v) {{ docAttrs[k] = v; }} }},
   getElementById(id) {{ return els[id] || mkEl(id); }},
-  createElement() {{ return {{ value: "", textContent: "" }}; }},
+  createElement() {{ return {{ value: "", textContent: "", listeners: {{}}, addEventListener(ev, fn) {{ (this.listeners[ev] = this.listeners[ev] || []).push(fn); }} }}; }},
 }};
 global.Plotly = {{
-  newPlot(id, traces, layout) {{ PLOTS[id] = {{ traces, layout }}; }},
+  newPlot(id, traces, layout) {{
+    if (els[id]) els[id].listeners = {{}};
+    PLOTS[id] = {{ traces, layout }};
+  }},
+  restyle() {{}},
 }};
 {js}
 if ({json.dumps(trigger_reset)} && els["reset-filters"].listeners.click) {{
@@ -1284,6 +1291,127 @@ console.log(JSON.stringify({{ byProvAndTerm, big3, challengers, reasoningOnly, p
         self.assertTrue(res_reset["preset-filter"])
         self.assertEqual(res_reset["preset_val"], "__NONE__")
         self.assertEqual(res_reset["exclude_models_val"], "")
+
+    def test_plotly_event_listeners_survive_redraw_and_timeline_click(self):
+        from build_charts import render_html
+
+        if not shutil.which("node"):
+            self.skipTest("node not available")
+        models = self._sample_models()
+        payload = {
+            "synced_at": "2026-11-24T15:00:00+00:00",
+            "tier": "free",
+            "intelligence_index_version": 5,
+            "count": len(models),
+            "data": models,
+        }
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / "charts.html"
+            render_html(payload, out_path=out)
+            html = out.read_text(encoding="utf-8")
+        data_json = re.search(
+            r'<script id="aa-data" type="application/json">(.*?)</script>',
+            html,
+            re.S,
+        ).group(1).replace("<\\/", "</")
+        js = re.findall(r"<script>(.*?)</script>", html, re.S)[-1]
+        harness = f"""
+const DATA_TEXT = {json.dumps(data_json)};
+const els = {{}};
+function mkEl(id) {{
+  return els[id] = els[id] || {{
+    id, value: "", checked: true, textContent: "", children: [], listeners: {{}},
+    appendChild(c) {{ this.children.push(c); }},
+    replaceChildren(...nodes) {{ this.children = nodes; }},
+    addEventListener(ev, fn) {{ (this.listeners[ev] = this.listeners[ev] || []).push(fn); }},
+    on(ev, fn) {{ (this.listeners[ev] = this.listeners[ev] || []).push(fn); }},
+    removeAllListeners(ev) {{ if (ev) delete this.listeners[ev]; else this.listeners = {{}}; }}
+  }};
+}}
+els["aa-data"] = {{ textContent: DATA_TEXT }};
+els["creator-filter"] = mkEl("creator-filter");
+els["creator-filter"].value = "__ALL__";
+els["date-filter"] = mkEl("date-filter");
+els["scale-filter"] = mkEl("scale-filter");
+els["scale-filter"].value = "log";
+els["zero-filter"] = mkEl("zero-filter");
+els["zero-filter"].checked = true;
+els["label-mode"] = mkEl("label-mode");
+els["label-mode"].value = "auto";
+els["search-filter"] = mkEl("search-filter");
+els["wait-metric"] = mkEl("wait-metric");
+els["wait-metric"].value = "ttfat_s";
+els["min-ii-filter"] = mkEl("min-ii-filter");
+els["min-ii-filter"].value = "0";
+els["color-mode"] = mkEl("color-mode");
+els["color-mode"].value = "speed";
+els["theme-toggle"] = mkEl("theme-toggle");
+els["theme-toggle"].value = "dark";
+els["preset-filter"] = mkEl("preset-filter");
+els["preset-filter"].value = "__NONE__";
+els["exclude-models"] = mkEl("exclude-models");
+els["show-family-lines"] = mkEl("show-family-lines");
+els["show-family-lines"].checked = false;
+const PLOTS = {{}};
+global.document = {{
+  documentElement: {{ setAttribute() {{}} }},
+  getElementById(id) {{ return els[id] || mkEl(id); }},
+  createElement() {{ return {{ value: "", textContent: "", listeners: {{}}, addEventListener(ev, fn) {{ (this.listeners[ev] = this.listeners[ev] || []).push(fn); }} }}; }},
+}};
+global.Plotly = {{
+  newPlot(id, traces, layout) {{
+    if (els[id]) els[id].listeners = {{}};
+    PLOTS[id] = {{ traces, layout }};
+  }},
+  restyle() {{}},
+}};
+{js}
+// Trigger a redraw via scale-filter change
+els["scale-filter"].value = "linear";
+for (const fn of els["scale-filter"].listeners.change) fn();
+
+const datumCost = PLOTS["chart-cost"].traces.find(t => t.name === "Models").customdata[0];
+els["chart-cost"].listeners.plotly_hover[0]({{ points: [{{ customdata: datumCost }}] }});
+const costInspectorHovered = els["inspector-cost"].innerHTML;
+els["chart-cost"].listeners.plotly_unhover[0]();
+const costInspectorUnhovered = els["inspector-cost"].innerHTML;
+
+els["chart-cost"].listeners.plotly_click[0]({{ points: [{{ customdata: datumCost }}] }});
+const clickedBtnTextAfterCost = els["last-clicked-action"].children[0].textContent;
+
+// Timeline hover, unhover, and click after redraw
+const timelineTrace = PLOTS["chart-timeline"].traces.find(t => Array.isArray(t.customdata) && t.customdata.length > 0);
+const datumTimeline = timelineTrace.customdata[0];
+els["chart-timeline"].listeners.plotly_hover[0]({{ points: [{{ customdata: datumTimeline }}] }});
+const timelineInspectorHovered = els["inspector-timeline"].innerHTML;
+els["chart-timeline"].listeners.plotly_unhover[0]();
+const timelineInspectorUnhovered = els["inspector-timeline"].innerHTML;
+els["chart-timeline"].listeners.plotly_click[0]({{ points: [{{ customdata: datumTimeline }}] }});
+const clickedBtn = els["last-clicked-action"].children[0];
+const clickedBtnTextAfterTimeline = clickedBtn.textContent;
+clickedBtn.listeners.click[0]();
+
+console.log(JSON.stringify({{
+  costInspectorHovered,
+  costInspectorUnhovered,
+  clickedBtnTextAfterCost,
+  timelineInspectorHovered,
+  timelineInspectorUnhovered,
+  clickedBtnTextAfterTimeline,
+  lastClickedChildrenAfterHide: els["last-clicked-action"].children.length,
+  excludeModelsAfterHide: els["exclude-models"].value,
+}}));
+"""
+        proc = subprocess.run(["node", "-e", harness], capture_output=True, text=True, check=True)
+        res = json.loads(proc.stdout)
+        self.assertIn("Paid Model", res["costInspectorHovered"])
+        self.assertIn("Hover a point", res["costInspectorUnhovered"])
+        self.assertEqual(res["clickedBtnTextAfterCost"], "Hide Paid Model")
+        self.assertNotIn("Hover a point", res["timelineInspectorHovered"])
+        self.assertIn("Hover a point", res["timelineInspectorUnhovered"])
+        self.assertTrue(res["clickedBtnTextAfterTimeline"].startswith("Hide "))
+        self.assertEqual(res["lastClickedChildrenAfterHide"], 0)
+        self.assertNotEqual(res["excludeModelsAfterHide"], "")
 
 
 
