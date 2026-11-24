@@ -431,7 +431,7 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
       return String(name ?? "").replace(/,\\s*Default Fallback(?=\\))/g, "");
     }}
 
-    const EFFORT_RE = /\\s*\\((Minimal|Low|Medium|High|Xhigh|Max|Reasoning|Non-reasoning)(?:,\\s*(?:Low|Medium|High|Default Fallback))*\\)\\s*$/i;
+    const EFFORT_RE = /\\s*\\((Minimal|Low|Medium|High|Xhigh|Max|Reasoning|Non-reasoning)(?:,\\s*(?:Minimal|Low|Medium|High|Xhigh|Max|Default Fallback))*\\)\\s*$/i;
     const EFFORT_RANKS = {{ minimal: 0, low: 1, medium: 2, high: 3, xhigh: 4, max: 5, reasoning: 3 }};
 
     function parseEffortVariant(name) {{
@@ -1084,7 +1084,7 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
       const caps = PAYLOAD.capabilities;
       const scored = rows
         .map(r => {{
-          const vals = caps.map(c => r[c.key]).filter(v => v !== null);
+          const vals = caps.map(c => r[c.key]).filter(v => v !== null && v !== undefined);
           return {{ row: r, count: vals.length, avg: vals.length ? vals.reduce((a, b) => a + b, 0) / vals.length : -1 }};
         }})
         .filter(x => x.count > 0)
@@ -1109,16 +1109,17 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
 
     function renderTimeline(rows, tokens, onModelClick) {{
       const valid = rows
-        .filter(r => r.release_date && r.intelligence_index !== null)
+        .filter(r => r.release_date && r.intelligence_index !== null && r.intelligence_index !== undefined)
         .sort((a, b) => a.release_date.localeCompare(b.release_date) || (a.intelligence_index - b.intelligence_index) || a.name.localeCompare(b.name));
       const topCreators = selectTopCreators(valid, 9);
       const colorMap = creatorColorMap(topCreators, tokens);
-      const byGroup = {{}};
+      const byGroup = new Map();
       for (const r of valid) {{
         const grp = topCreators.includes(r.creator) ? r.creator : "Other";
-        (byGroup[grp] = byGroup[grp] || []).push(r);
+        if (!byGroup.has(grp)) byGroup.set(grp, []);
+        byGroup.get(grp).push(r);
       }}
-      const traces = Object.entries(byGroup).map(([grp, items]) => ({{
+      const traces = [...byGroup.entries()].map(([grp, items]) => ({{
         type: "scatter",
         mode: "markers",
         name: grp,
@@ -1192,12 +1193,12 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
 
     function renderLatencyAndCache(rows, tokens) {{
       const waitTop = rows
-        .filter(r => r.ttft_s !== null && r.thinking_wait_s !== null && r.thinking_wait_s > 0)
+        .filter(r => r.ttft_s !== null && r.ttft_s !== undefined && r.thinking_wait_s !== null && r.thinking_wait_s !== undefined && r.thinking_wait_s > 0)
         .sort((a, b) => (b.thinking_wait_s - a.thinking_wait_s) || (b.ttfat_s - a.ttfat_s))
         .slice(0, 15)
         .reverse();
       const cacheTop = rows
-        .filter(r => r.cache_discount_pct !== null && r.price_1m_input > 0)
+        .filter(r => r.cache_discount_pct !== null && r.cache_discount_pct !== undefined && r.price_1m_input > 0)
         .sort((a, b) => b.cache_discount_pct - a.cache_discount_pct)
         .slice(0, 15)
         .reverse();
@@ -1501,6 +1502,7 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
         document.getElementById("theme-toggle").value = "dark";
         document.getElementById("show-family-lines").checked = false;
         if (presetSel) presetSel.value = "__NONE__";
+        activeCustomPreset = null;
         if (excludeInput) excludeInput.value = "";
         setExcludedProviders([]);
         if (lastClickedEl) lastClickedEl.textContent = "";
