@@ -145,6 +145,9 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
     .card {{ background:var(--card); border:1px solid var(--border); border-radius:10px; padding:14px; }}
     .card-note {{ font-size:0.8rem; color:var(--muted); margin:4px 0 8px; }}
     .chart {{ width:100%; height:480px; }}
+    .hover-inspector {{ min-height:44px; box-sizing:border-box; padding:6px 10px; margin:0 0 6px; font-size:0.78rem; line-height:1.35; color:var(--muted); border:1px dashed var(--border); border-radius:6px; overflow:hidden; }}
+    .hover-inspector b {{ color:var(--text, inherit); }}
+    #exclude-models {{ min-width:240px; }}
     footer {{ padding:16px 24px 28px; text-align:center; font-size:0.85rem; color:var(--muted); border-top:1px solid var(--border); }}
     a {{ color:var(--accent); }}
   </style>
@@ -239,14 +242,17 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
   <main>
     <section class="card">
       <div id="note-cost" class="card-note"></div>
+      <div id="inspector-cost" class="hover-inspector">Hover a point for details.</div>
       <div id="chart-cost" class="chart"></div>
     </section>
     <section class="card">
       <div id="note-wait" class="card-note">Free-tier proxy for task wall time: Time to First Answer Token (TTFAT) vs. Intelligence vs. Output Speed.</div>
+      <div id="inspector-wait" class="hover-inspector">Hover a point for details.</div>
       <div id="chart-wait" class="chart"></div>
     </section>
     <section class="card">
       <div id="note-blended" class="card-note"></div>
+      <div id="inspector-blended" class="hover-inspector">Hover a point for details.</div>
       <div id="chart-blended" class="chart"></div>
     </section>
     <section class="card">
@@ -255,6 +261,7 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
     </section>
     <section class="card">
       <div class="card-note">Release date vs. Intelligence Index with cumulative Intelligence frontier.</div>
+      <div id="inspector-timeline" class="hover-inspector">Hover a point for details.</div>
       <div id="chart-timeline" class="chart"></div>
     </section>
     <section class="card">
@@ -285,11 +292,13 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
           grid: "rgba(15,23,42,0.10)",
           markerStroke: "rgba(15, 23, 42, 0.28)",
           paretoLine: "#ea580c",
+          paretoCreator: "#111827",
           paretoLabel: "#9a3412",
           zeroMarker: "#0891b2",
           zeroStroke: "#ffffff",
           noSpeed: "#64748b",
-          sweetSpotStepFill: "rgba(22, 163, 74, 0.014)",
+          sweetSpotRgb: "22, 163, 74",
+          sweetSpotAlpha: 0.14,
           sweetSpotText: "rgba(21, 128, 61, 0.85)",
           capColorscale: "YlGnBu",
         }};
@@ -303,36 +312,60 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
         muted: "#94a3b8",
         grid: "rgba(148,163,184,0.16)",
         markerStroke: "rgba(226, 232, 240, 0.45)",
-        paretoLine: "#f97316",
+        paretoLine: "#fb923c",
+        paretoCreator: "#cbd5e1",
         paretoLabel: "#fdba74",
         zeroMarker: "#22d3ee",
         zeroStroke: "#0f172a",
         noSpeed: "#94a3b8",
-        sweetSpotStepFill: "rgba(34, 197, 94, 0.018)",
+        sweetSpotRgb: "34, 197, 94",
+        sweetSpotAlpha: 0.16,
         sweetSpotText: "rgba(134, 239, 172, 0.8)",
         capColorscale: "YlGnBu",
       }};
     }}
 
-    function buildSweetSpotShapes(tokens) {{
-      const steps = 16;
-      const shapes = [];
-      for (let i = 1; i <= steps; i += 1) {{
-        const t = i / steps;
-        shapes.push({{
-          type: "rect",
-          xref: "paper",
-          yref: "paper",
-          x0: 0,
-          x1: 0.72 * t,
-          y0: 1 - 0.62 * t,
-          y1: 1,
-          fillcolor: tokens.sweetSpotStepFill,
-          line: {{ width: 0 }},
-          layer: "below",
-        }});
-      }}
-      return shapes;
+    function buildSweetSpotImages(tokens) {{
+      const rgb = tokens.sweetSpotRgb;
+      const a = tokens.sweetSpotAlpha;
+      const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="400" height="300" preserveAspectRatio="none">` +
+        `<defs><radialGradient id="g" cx="0" cy="0" r="1" gradientUnits="objectBoundingBox">` +
+        `<stop offset="0" stop-color="rgb(${{rgb}})" stop-opacity="${{a}}"/>` +
+        `<stop offset="1" stop-color="rgb(${{rgb}})" stop-opacity="0"/></radialGradient></defs>` +
+        `<rect width="400" height="300" fill="url(#g)"/></svg>`;
+      return [{{
+        source: "data:image/svg+xml;utf8," + encodeURIComponent(svg),
+        xref: "paper",
+        yref: "paper",
+        x: 0,
+        y: 1,
+        sizex: 0.72,
+        sizey: 0.65,
+        xanchor: "left",
+        yanchor: "top",
+        sizing: "stretch",
+        layer: "below",
+      }}];
+    }}
+
+    function formatInspectorData(d) {{
+      if (!d) return "";
+      const parts = [
+        `<b>${{escHtml(d.name)}}</b> (${{escHtml(d.creator || "n/a")}})`,
+        `Released: ${{escHtml(d.release_date || "n/a")}}`,
+        `II: ${{fmt(d.intelligence_index)}}`,
+        `Cost/Task: $${{fmt(d.cost_per_task)}}`,
+        `Blended 3:1: $${{fmt(d.blended_price_3_to_1)}}/1M`,
+        `Speed: ${{fmt(d.output_tps, " tok/s")}}`,
+        `TTFAT: ${{fmt(d.ttfat_s, "s")}} (TTFT ${{fmt(d.ttft_s, "s")}})`,
+      ];
+      return parts.join(" · ") + `<br><i>Click to hide model</i>`;
+    }}
+
+    function setInspector(divId, datum) {{
+      const el = document.getElementById(divId.replace("chart-", "inspector-"));
+      if (!el) return;
+      el.innerHTML = datum ? formatInspectorData(datum) : "Hover a point for details.";
     }}
 
     function baseLayout(tokens) {{
@@ -650,6 +683,7 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
         gd.on("plotly_hover", ev => {{
           const pt = ev && ev.points && ev.points[0];
           const datum = pt && pt.customdata;
+          if (datum) setInspector(divId, datum);
           if (!datum || !datum.familyKey || !gd.__aaHoverState) return;
           const upd = computeFamilyHoverUpdate(gd.__aaHoverState, datum);
           if (typeof Plotly !== "undefined" && typeof Plotly.restyle === "function") {{
@@ -658,6 +692,7 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
           }}
         }});
         gd.on("plotly_unhover", () => {{
+          setInspector(divId, null);
           if (!gd.__aaHoverState) return;
           const upd = computeFamilyHoverUpdate(gd.__aaHoverState, null);
           if (typeof Plotly !== "undefined" && typeof Plotly.restyle === "function") {{
@@ -724,6 +759,14 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
           familyKey: JSON.stringify([r.creator, pv.family]),
           isReasoning: pv.isReasoning,
           rank: pv.rank,
+          creator: r.creator,
+          release_date: r.release_date,
+          intelligence_index: r.intelligence_index,
+          cost_per_task: r.cost_per_task,
+          blended_price_3_to_1: r.blended_price_3_to_1,
+          output_tps: r.output_tps,
+          ttfat_s: r.ttfat_s,
+          ttft_s: r.ttft_s,
         }};
       }};
       const makePointMeta = r => {{
@@ -737,26 +780,19 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
         }};
       }};
       const isParetoLabeled = labelMode === "pareto";
-      const paretoColor = colorMode === "creator" ? (tokens.isLight ? "#111827" : "#f97316") : tokens.paretoLine;
+      const paretoColor = colorMode === "creator" ? tokens.paretoCreator : tokens.paretoLine;
       traces.push({{
         type: "scatter",
-        mode: isParetoLabeled ? "lines+markers+text" : "lines+markers",
+        mode: isParetoLabeled ? "lines+text" : "lines",
         name: "Pareto Frontier",
         legendrank: 100,
         x: frontier.map(plotX),
         y: frontier.map(r => r.intelligence_index),
-        text: isParetoLabeled ? frontier.map(r => shortLabel(r.name)) : frontier.map(r => `<b>Pareto:</b> ${{escHtml(r.name)}}`),
+        text: isParetoLabeled ? frontier.map(r => shortLabel(r.name)) : undefined,
         textposition: isParetoLabeled ? frontier.map((r, i) => edgeTextPos(normCoord(plotX(r), xMinPlot, xMaxPlot, scale === "log"), i)) : undefined,
         textfont: isParetoLabeled ? {{ size: 10, color: tokens.paretoLabel }} : undefined,
-        hovertext: frontier.map(r => `<b>Pareto:</b> ${{escHtml(r.name)}}`),
-        hovertemplate: "%{{hovertext}}<extra></extra>",
-        line: {{ color: paretoColor, width: 2, dash: colorMode === "creator" ? "dot" : "dash" }},
-        marker: {{
-          size: 14,
-          symbol: "circle-open",
-          color: paretoColor,
-          line: {{ width: 2, color: paretoColor }},
-        }},
+        hoverinfo: "skip",
+        line: {{ color: paretoColor, width: 1.5, dash: "dot" }},
       }});
       const familyEndpoints = [];
       if (colorMode === "creator") {{
@@ -812,7 +848,7 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
             y: items.map(r => r.intelligence_index),
             customdata: items.map(makeCustomData),
             text: items.map(hoverText),
-            hovertemplate: "%{{text}}<extra></extra>",
+            hoverinfo: "none",
             marker: {{
               size: 10,
               color: colorMap.get(grp),
@@ -833,7 +869,7 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
           y: speedRows.map(r => r.intelligence_index),
           customdata: speedRows.map(makeCustomData),
           text: speedRows.map(hoverText),
-          hovertemplate: "%{{text}}<extra></extra>",
+          hoverinfo: "none",
           marker: {{
             size: 10,
             opacity: speedOp,
@@ -856,7 +892,7 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
             y: noSpeedRows.map(r => r.intelligence_index),
             customdata: noSpeedRows.map(makeCustomData),
             text: noSpeedRows.map(hoverText),
-            hovertemplate: "%{{text}}<extra></extra>",
+            hoverinfo: "none",
             marker: {{
               size: 10,
               symbol: "circle-open",
@@ -878,7 +914,7 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
             y: zeroRows.map(r => r.intelligence_index),
             customdata: zeroRows.map(makeCustomData),
             text: zeroRows.map(hoverText),
-            hovertemplate: "%{{text}}<extra></extra>",
+            hoverinfo: "none",
             marker: {{
               size: 11,
               symbol: "diamond",
@@ -938,7 +974,8 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
         const span = xMaxPlot - xMinPlot;
         xaxisCfg.range = span > 0 ? [xMinPlot - 0.05 * span, xMaxPlot * 1.15] : [xMinPlot - 0.1, xMaxPlot * 1.15 + 0.1];
       }}
-      const shapes = candidateRows.length >= 4 ? buildSweetSpotShapes(tokens) : [];
+      const shapes = [];
+      const images = candidateRows.length >= 4 ? buildSweetSpotImages(tokens) : [];
       const annotations = [];
       if (candidateRows.length >= 4) {{
         annotations.push({{
@@ -977,6 +1014,7 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
         xaxis: xaxisCfg,
         yaxis: {{ title: "Intelligence Index", gridcolor: tokens.grid }},
         shapes,
+        images,
         annotations,
         legend: {{ orientation: "h", x: 0, y: 1.02, xanchor: "left", yanchor: "bottom" }},
       }}, {{ responsive: true }});
@@ -1029,7 +1067,13 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
         x: items.map(r => r.release_date),
         y: items.map(r => r.intelligence_index),
         text: items.map(hoverText),
-        hovertemplate: "%{{text}}<extra></extra>",
+        customdata: items.map(r => ({{
+          id: r.id, name: r.name, creator: r.creator, release_date: r.release_date,
+          intelligence_index: r.intelligence_index, cost_per_task: r.cost_per_task,
+          blended_price_3_to_1: r.blended_price_3_to_1, output_tps: r.output_tps,
+          ttfat_s: r.ttfat_s, ttft_s: r.ttft_s,
+        }})),
+        hoverinfo: "none",
         marker: {{ size: 9 }},
       }}));
       const maxByDate = new Map();
@@ -1055,6 +1099,7 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
         x: frontier.map(r => r.release_date),
         y: frontier.map(r => r.intelligence_index),
         line: {{ shape: "hv", color: tokens.paretoLine, width: 2 }},
+        hoverinfo: "skip",
       }});
       const timelineLayout = baseLayout(tokens);
       timelineLayout.margin = {{ ...timelineLayout.margin, t: 96 }};
@@ -1065,6 +1110,15 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
         yaxis: {{ title: "Intelligence Index", gridcolor: tokens.grid }},
         legend: {{ orientation: "h", x: 0, y: 1.02, xanchor: "left", yanchor: "bottom" }},
       }}, {{ responsive: true }});
+      const tgd = document.getElementById("chart-timeline");
+      if (tgd && typeof tgd.on === "function" && !tgd.__aaInspectorBound) {{
+        tgd.__aaInspectorBound = true;
+        tgd.on("plotly_hover", ev => {{
+          const pt = ev && ev.points && ev.points[0];
+          if (pt && pt.customdata) setInspector("chart-timeline", pt.customdata);
+        }});
+        tgd.on("plotly_unhover", () => setInspector("chart-timeline", null));
+      }}
     }}
 
     function renderLatencyAndCache(rows, tokens) {{

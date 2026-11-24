@@ -532,19 +532,20 @@ console.log(JSON.stringify({{
         label_traces_auto = [t for t in traces_auto if t.get("mode") == "text"]
         pareto_auto = [t for t in traces_auto if "Pareto" in t.get("name", "")][0]
         self.assertTrue(
-            len(label_traces_auto) == 1 or pareto_auto["mode"] == "lines+markers+text"
+            len(label_traces_auto) == 1 or pareto_auto["mode"] == "lines+text"
         )
 
         res_pareto = self._run_chart_js(models, label_mode="pareto")
         pareto_on = [t for t in res_pareto["plots"]["chart-cost"]["traces"] if "Pareto" in t.get("name", "")][0]
-        self.assertEqual(pareto_on["mode"], "lines+markers+text")
+        self.assertEqual(pareto_on["mode"], "lines+text")
         self.assertTrue(pareto_on.get("text"))
         self.assertTrue(pareto_on.get("textposition"))
 
         res_off = self._run_chart_js(models, label_mode="off")
         traces_off = res_off["plots"]["chart-cost"]["traces"]
         pareto_off = [t for t in traces_off if "Pareto" in t.get("name", "")][0]
-        self.assertEqual(pareto_off["mode"], "lines+markers")
+        self.assertEqual(pareto_off["mode"], "lines")
+        self.assertNotIn("marker", pareto_off)
         self.assertEqual([t for t in traces_off if t.get("mode") == "text"], [])
 
     def test_search_filter_dims_non_matching_markers(self):
@@ -657,9 +658,11 @@ console.log(JSON.stringify({{
         self.assertIn("-5.00 tok/s", tip)
 
         pareto_trace = [t for t in traces if "Pareto" in t.get("name", "")][0]
-        self.assertNotIn("<script>", pareto_trace["hovertext"][0])
-        self.assertIn("&lt;script&gt;", pareto_trace["hovertext"][0])
-        self.assertNotIn("<script>", pareto_trace["text"][0])
+        self.assertEqual(pareto_trace["hoverinfo"], "skip")
+        self.assertNotIn("hovertemplate", main_trace)
+        self.assertEqual(main_trace["hoverinfo"], "none")
+        from_cd = main_trace["customdata"][0]
+        self.assertEqual(from_cd["creator"], "Bad<Creator>&\"'")
 
     def test_duplicate_categorical_y_labels_disambiguated(self):
         m1 = {
@@ -834,14 +837,17 @@ console.log(JSON.stringify({{ costTicks, timeTicks }}));
             self._make_model("m4", "High II Expensive", 55.0, 5.0),
         ]
         res_all = self._run_chart_js(models, min_ii="0")
-        shapes = res_all["plots"]["chart-cost"]["layout"].get("shapes", [])
-        self.assertGreaterEqual(len(shapes), 12)
-        for s in shapes:
-            self.assertEqual(s["type"], "rect")
-            self.assertEqual(s["xref"], "paper")
-            self.assertEqual(s["yref"], "paper")
-            self.assertEqual(s["layer"], "below")
-            self.assertEqual(s["line"]["width"], 0)
+        layout_all = res_all["plots"]["chart-cost"]["layout"]
+        self.assertEqual(layout_all.get("shapes", []), [])
+        images = layout_all.get("images", [])
+        self.assertEqual(len(images), 1)
+        img = images[0]
+        self.assertTrue(img["source"].startswith("data:image/svg+xml;utf8,"))
+        self.assertEqual((img["xref"], img["yref"]), ("paper", "paper"))
+        self.assertEqual((img["x"], img["y"]), (0, 1))
+        self.assertEqual((img["sizex"], img["sizey"]), (0.72, 0.65))
+        self.assertEqual(img["sizing"], "stretch")
+        self.assertEqual(img["layer"], "below")
         annotations = res_all["plots"]["chart-cost"]["layout"].get("annotations", [])
         sweet_anns = [a for a in annotations if "Sweet Spot" in a.get("text", "")]
         self.assertEqual(len(sweet_anns), 1)
@@ -856,9 +862,19 @@ console.log(JSON.stringify({{ costTicks, timeTicks }}));
         models_idx = next(i for i, t in enumerate(traces) if t.get("name") == "Models")
         self.assertLess(pareto_idx, models_idx)
         pareto_trace = traces[pareto_idx]
-        self.assertEqual(pareto_trace["marker"]["symbol"], "circle-open")
-        self.assertEqual(pareto_trace["marker"]["size"], 14)
-        self.assertEqual(pareto_trace["marker"]["line"]["width"], 2)
+        self.assertNotIn("marker", pareto_trace)
+        self.assertEqual(pareto_trace["mode"], "lines")
+        self.assertEqual(pareto_trace["hoverinfo"], "skip")
+        self.assertEqual(pareto_trace["line"], {"color": "#fb923c", "width": 1.5, "dash": "dot"})
+        for t in traces:
+            if t.get("type") == "scatter" and t.get("mode") == "markers" and t.get("name") != "__hover_family_line":
+                self.assertEqual(t.get("hoverinfo"), "none")
+                self.assertNotIn("hovertemplate", t)
+        tl = res_all["plots"]["chart-timeline"]["traces"]
+        for t in tl:
+            if t.get("mode") == "markers":
+                self.assertEqual(t["hoverinfo"], "none")
+                self.assertNotIn("hovertemplate", t)
         self.assertGreaterEqual(pareto_trace.get("legendrank", 0), 100)
 
         res_35 = self._run_chart_js(models, min_ii="35")
@@ -986,7 +1002,7 @@ console.log(JSON.stringify(samples.map(s => parseEffortVariant(s))));
         # Pareto dotted frontier present
         pareto = [t for t in traces if "Pareto" in t.get("name", "")][0]
         self.assertEqual(pareto["line"]["dash"], "dot")
-        self.assertEqual(pareto["line"]["color"], "#111827")
+        self.assertEqual(pareto["line"], {"color": "#111827", "width": 1.5, "dash": "dot"})
 
         # Margin top >= 96 in creator mode and timeline
         self.assertGreaterEqual(cost_plot["layout"]["margin"]["t"], 96)
@@ -1068,6 +1084,52 @@ console.log(JSON.stringify({{ hovered, unhovered }}));
         self.assertEqual(u["lineX"], [])
         self.assertEqual(u["lineY"], [])
         self.assertFalse(u["lineVisible"])
+
+    def test_format_inspector_data_and_html_slots(self):
+        from build_charts import render_html
+
+        if not shutil.which("node"):
+            self.skipTest("node not available")
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / "charts.html"
+            render_html(
+                {
+                    "synced_at": "2026-11-24T15:00:00+00:00",
+                    "tier": "free",
+                    "intelligence_index_version": 5,
+                    "count": 0,
+                    "data": [],
+                },
+                out_path=out,
+            )
+            html = out.read_text(encoding="utf-8")
+        for k in ("cost", "wait", "blended", "timeline"):
+            self.assertIn(f'id="inspector-{k}" class="hover-inspector"', html)
+        self.assertIn("#exclude-models { min-width:240px; }", html)
+        js = re.findall(r"<script>(.*?)</script>", html, re.S)[-1]
+        fn_code = js.split("function init()")[0]
+        script = f"""
+global.document = {{
+  documentElement: {{ setAttribute() {{}} }},
+  getElementById() {{ return {{ textContent: '{{"rows":[],"capabilities":[],"intelligence_index_version":5,"synced_at":""}}' }}; }},
+}};
+{fn_code}
+const full = formatInspectorData({{
+  name: "<b>X</b>", creator: "Lab", release_date: "2026-01-02", intelligence_index: 50,
+  cost_per_task: 0.5, blended_price_3_to_1: 2, output_tps: 100, ttfat_s: 3, ttft_s: 1,
+}});
+const empty = formatInspectorData({{ name: "N", creator: "C", release_date: null, intelligence_index: null,
+  cost_per_task: null, blended_price_3_to_1: null, output_tps: null, ttfat_s: null, ttft_s: null }});
+console.log(JSON.stringify({{ full, empty, none: formatInspectorData(null) }}));
+"""
+        proc = subprocess.run(["node", "-e", script], capture_output=True, text=True, check=True)
+        o = json.loads(proc.stdout)
+        self.assertIn("&lt;b&gt;X&lt;/b&gt;", o["full"])
+        self.assertNotIn("<b>X</b>", o["full"])
+        for needle in ("Lab", "2026-01-02", "II:", "Cost/Task:", "Blended 3:1:", "100.00 tok/s", "TTFAT:", "TTFT", "Click to hide"):
+            self.assertIn(needle, o["full"])
+        self.assertIn("n/a", o["empty"])
+        self.assertEqual(o["none"], "")
 
     def test_apply_filters_and_exclusions_presets_and_substrings(self):
         from build_charts import render_html
