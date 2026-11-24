@@ -875,7 +875,7 @@ console.log(JSON.stringify({{ costTicks, timeTicks }}));
         self.assertNotIn("marker", pareto_trace)
         self.assertEqual(pareto_trace["mode"], "lines")
         self.assertEqual(pareto_trace["hoverinfo"], "skip")
-        self.assertEqual(pareto_trace["line"], {"color": "#fb923c", "width": 1.5, "dash": "dot"})
+        self.assertEqual(pareto_trace["line"], {"color": "#cbd5e1", "width": 1.5, "dash": "dot"})
         for t in traces:
             if t.get("type") == "scatter" and t.get("mode") == "markers" and t.get("name") != "__hover_family_line":
                 self.assertEqual(t.get("hoverinfo"), "none")
@@ -1007,14 +1007,20 @@ console.log(JSON.stringify({{ top, light: [...light], dark: [...dark] }}));
         light, dark = dict(res["light"]), dict(res["dark"])
         self.assertEqual(light["OpenAI"], "#111827")
         self.assertEqual(dark["OpenAI"], "#f8fafc")
-        self.assertEqual(light["Google"], "#1ea84f")
-        self.assertEqual(dark["Google"], "#2eb356")
-        self.assertEqual(light["DeepSeek"], "#1243f8")
-        self.assertEqual(dark["DeepSeek"], "#4d6bfe")
-        for c, col in [("Anthropic", "#d97757"), ("Meta", "#0088ff"), ("Kimi", "#0066ff"),
-                       ("Alibaba", "#ff6a00"), ("SpaceXAI", "#7164e7"), ("Z AI", "#0b7aff")]:
-            self.assertEqual(light[c], col)
-            self.assertEqual(dark[c], col)
+        self.assertEqual(light["Google"], "#16a34a")
+        self.assertEqual(dark["Google"], "#22c55e")
+        self.assertEqual(light["DeepSeek"], "#4338ca")
+        self.assertEqual(dark["DeepSeek"], "#6366f1")
+        for c, lcol, dcol in [
+            ("Anthropic", "#b94a38", "#e07a5f"),
+            ("Meta", "#0284c7", "#38bdf8"),
+            ("Kimi", "#0d9488", "#14b8a6"),
+            ("Alibaba", "#f59e0b", "#f97316"),
+            ("SpaceXAI", "#7c3aed", "#a78bfa"),
+            ("Z AI", "#db2777", "#ec4899"),
+        ]:
+            self.assertEqual(light[c], lcol)
+            self.assertEqual(dark[c], dcol)
 
         def mk(mid, name, creator, ii, cost):
             m = self._make_model(mid, name, ii, cost)
@@ -1030,17 +1036,20 @@ console.log(JSON.stringify({{ top, light: [...light], dark: [...dark] }}));
         res = self._run_chart_js(models, theme="dark")
         tl = res["plots"]["chart-timeline"]["traces"]
         colors = {t["name"]: t["marker"]["color"] for t in tl if t.get("mode") == "markers"}
-        self.assertEqual(colors["Kimi"], "#0066ff")
+        self.assertEqual(colors["Kimi"], "#14b8a6")
         self.assertEqual(colors["OpenAI"], "#f8fafc")
 
         res_off = self._run_chart_js(models, color_mode="speed")
-        lines_off = [t for t in res_off["plots"]["chart-cost"]["traces"] if t.get("mode") == "lines" and t.get("showlegend") is False and t.get("name") != "__hover_family_line"]
+        lines_off = [t for t in res_off["plots"]["chart-cost"]["traces"] if t.get("mode") == "lines" and t.get("name") not in ("Pareto Frontier", "__hover_family_line")]
         self.assertEqual(len(lines_off), 0)
         res_on = self._run_chart_js(models, color_mode="speed", show_family_lines=True)
         traces = res_on["plots"]["chart-cost"]["traces"]
-        lines_on = [t for t in traces if t.get("mode") == "lines" and t.get("showlegend") is False and t.get("name") != "__hover_family_line"]
+        lines_on = [t for t in traces if t.get("mode") == "lines" and t.get("name") not in ("Pareto Frontier", "__hover_family_line")]
         self.assertEqual(len(lines_on), 1)
-        self.assertEqual(lines_on[0]["line"]["color"], "#0066ff")
+        self.assertIs(lines_on[0]["showlegend"], True)
+        self.assertEqual(lines_on[0]["name"], "Kimi")
+        self.assertEqual(lines_on[0]["legendgroup"], "Kimi")
+        self.assertEqual(lines_on[0]["line"]["color"], "#14b8a6")
         self.assertEqual(lines_on[0]["opacity"], 0.48)
         self.assertEqual(lines_on[0]["x"], [0.5, 0.9])
         models_tr = [t for t in traces if t.get("name") == "Models"][0]
@@ -2488,6 +2497,102 @@ console.log(JSON.stringify({{ overlaps, anchorTestId: anchorTestPlaced && anchor
         out = json.loads(subprocess.run(["node", "-e", script], capture_output=True, text=True, check=True).stdout)
         self.assertEqual(out["overlaps"], 0)
         self.assertIsNotNone(out["anchorTestId"])
+
+    def test_audit_phase2_creator_legend_palette_separation_and_swatches(self):
+        from build_charts import render_html
+
+        if not shutil.which("node"):
+            self.skipTest("node not available")
+        m1 = self._make_model("o1", "GPT-6.2 (Low)", 45.0, 0.2)
+        m1["model_creator"] = {"id": "o", "name": "OpenAI"}
+        m2 = self._make_model("o2", "GPT-6.2 (High)", 55.0, 0.9)
+        m2["model_creator"] = {"id": "o", "name": "OpenAI"}
+        m3 = self._make_model("d1", "DeepSeek V4", 50.0, 0.5)
+        m3["model_creator"] = {"id": "d", "name": "DeepSeek"}
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / "charts.html"
+            render_html({"synced_at": "x", "tier": "free", "intelligence_index_version": 5, "count": 3, "data": [m1, m2, m3]}, out_path=out)
+            html_text = out.read_text(encoding="utf-8")
+        data_json = re.search(r'<script id="aa-data" type="application/json">(.*?)</script>', html_text, re.S).group(1).replace("<\\/", "</")
+        js = re.findall(r"<script>(.*?)</script>", html_text, re.S)[-1]
+        script = f"""
+const DATA_TEXT = {json.dumps(data_json)};
+const els = {{}};
+function mkNode(tag) {{
+  return {{
+    tagName: tag, value: "", textContent: "", className: "", style: {{}}, attrs: {{}}, children: [], listeners: {{}},
+    setAttribute(k, v) {{ this.attrs[k] = String(v); }},
+    getAttribute(k) {{ return this.attrs[k]; }},
+    appendChild(c) {{ this.children.push(c); return c; }},
+    replaceChildren(...cs) {{ this.children = cs; }},
+    addEventListener(ev, fn) {{ (this.listeners[ev] = this.listeners[ev] || []).push(fn); }},
+  }};
+}}
+function mkEl(id) {{
+  return els[id] = els[id] || Object.assign(mkNode("div"), {{
+    id, checked: true, hidden: false,
+    on(ev, fn) {{ (this.listeners[ev] = this.listeners[ev] || []).push(fn); }},
+    removeAllListeners() {{}}
+  }});
+}}
+els["aa-data"] = {{ textContent: DATA_TEXT }};
+for (const id of ["creator-filter","date-filter","scale-filter","zero-filter","label-mode","search-filter","wait-metric","min-ii-filter","color-mode","theme-toggle","preset-filter","exclude-models","show-family-lines"]) mkEl(id);
+els["creator-filter"].value = "__ALL__";
+els["scale-filter"].value = "log";
+els["label-mode"].value = "auto";
+els["wait-metric"].value = "ttfat_s";
+els["min-ii-filter"].value = "0";
+els["color-mode"].value = "creator";
+els["theme-toggle"].value = "dark";
+els["preset-filter"].value = "__NONE__";
+els["show-family-lines"].checked = false;
+const PLOTS = {{}};
+global.document = {{
+  documentElement: {{ setAttribute() {{}} }},
+  getElementById(id) {{ return els[id] || mkEl(id); }},
+  createElement(tag) {{ return mkNode(tag); }},
+  createTextNode(txt) {{ return mkNode("#text"); }},
+}};
+global.Plotly = {{ react(id, traces, layout) {{ PLOTS[id] = {{ traces, layout }}; }}, newPlot(id, traces, layout) {{ PLOTS[id] = {{ traces, layout }}; }} }};
+{js}
+const creatorLines = PLOTS["chart-cost"].traces.filter(t => t.mode === "lines" && t.legendgroup === "OpenAI");
+const creatorMarkers = PLOTS["chart-cost"].traces.filter(t => t.mode === "markers" && t.legendgroup === "OpenAI");
+const swatchesDark = els["provider-checkboxes"].children.map(lbl => {{
+  const sw = lbl.children.find(c => c.className === "provider-swatch");
+  return [sw.getAttribute("data-swatch-creator"), sw.style.backgroundColor];
+}});
+els["theme-toggle"].value = "light";
+els["theme-toggle"].listeners.change[0]();
+const swatchesLight = els["provider-checkboxes"].children.map(lbl => {{
+  const sw = lbl.children.find(c => c.className === "provider-swatch");
+  return [sw.getAttribute("data-swatch-creator"), sw.style.backgroundColor];
+}});
+const hexToRgb = h => [parseInt(h.slice(1,3),16), parseInt(h.slice(3,5),16), parseInt(h.slice(5,7),16)];
+const minDist = pal => {{
+  const cols = AA_FRONTIER_COMPANIES.map(c => hexToRgb(pal[c]));
+  let m = Infinity;
+  for (let i = 0; i < cols.length; i++) for (let j = i + 1; j < cols.length; j++) {{
+    const d = Math.hypot(cols[i][0]-cols[j][0], cols[i][1]-cols[j][1], cols[i][2]-cols[j][2]);
+    if (d < m) m = d;
+  }}
+  return m;
+}};
+console.log(JSON.stringify({{
+  creatorLineShowLegend: creatorLines[0].showlegend,
+  creatorMarkerCount: creatorMarkers.length,
+  swatchesDark: Object.fromEntries(swatchesDark),
+  swatchesLight: Object.fromEntries(swatchesLight),
+  minDistDark: minDist(CREATOR_PALETTE_DARK),
+  minDistLight: minDist(CREATOR_PALETTE_LIGHT),
+}}));
+"""
+        out = json.loads(subprocess.run(["node"], input=script, capture_output=True, text=True, check=True).stdout)
+        self.assertIs(out["creatorLineShowLegend"], False)
+        self.assertEqual(out["creatorMarkerCount"], 1)
+        self.assertEqual(out["swatchesDark"]["OpenAI"], "#f8fafc")
+        self.assertEqual(out["swatchesLight"]["OpenAI"], "#111827")
+        self.assertGreaterEqual(out["minDistDark"], 60.0)
+        self.assertGreaterEqual(out["minDistLight"], 60.0)
 
 
 if __name__ == "__main__":

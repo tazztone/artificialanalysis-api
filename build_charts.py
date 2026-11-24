@@ -170,6 +170,7 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
     .provider-grid {{ display:flex; flex-wrap:wrap; gap:6px 8px; align-items:center; max-height:180px; overflow-y:auto; width:100%; padding:4px 0; }}
     .provider-pill {{ display:inline-flex; align-items:center; gap:5px; cursor:pointer; background:var(--bg); border:1px solid var(--border); border-radius:999px; padding:2px 9px; font-size:0.78rem; }}
     .provider-pill[hidden] {{ display:none; }}
+    .provider-swatch {{ width:8px; height:8px; border-radius:50%; display:inline-block; flex:0 0 auto; }}
     .inline-note {{ font-size:0.78rem; color:#f59e0b; }}
     main {{ padding:20px 24px; display:grid; grid-template-columns:1fr; gap:20px; max-width:1400px; margin:0 auto; }}
     .card {{ background:var(--card); border:1px solid var(--border); border-radius:10px; padding:14px; scroll-margin-top:46px; }}
@@ -394,7 +395,7 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
           accent: "#0284c7",
           grid: "rgba(15,23,42,0.10)",
           markerStroke: "rgba(15, 23, 42, 0.28)",
-          paretoLine: "#ea580c",
+          paretoLine: "#334155",
           paretoCreator: "#111827",
           paretoLabel: "#9a3412",
           zeroMarker: "#0891b2",
@@ -416,7 +417,7 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
         accent: "#38bdf8",
         grid: "rgba(148,163,184,0.16)",
         markerStroke: "rgba(226, 232, 240, 0.45)",
-        paretoLine: "#fb923c",
+        paretoLine: "#cbd5e1",
         paretoCreator: "#cbd5e1",
         paretoLabel: "#fdba74",
         zeroMarker: "#22d3ee",
@@ -609,30 +610,30 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
 
     const AA_FRONTIER_COMPANIES = ["OpenAI", "Anthropic", "Google", "Meta", "Kimi", "Alibaba", "SpaceXAI", "DeepSeek", "Z AI"];
     const CREATOR_PALETTE_DARK = {{
-      Anthropic: "#d97757",
+      Anthropic: "#e07a5f",
       OpenAI: "#f8fafc",
-      Google: "#2eb356",
-      Meta: "#0088ff",
-      Kimi: "#0066ff",
-      Alibaba: "#ff6a00",
-      SpaceXAI: "#7164e7",
-      DeepSeek: "#4d6bfe",
-      "Z AI": "#0b7aff",
-      Mistral: "#f59e0b",
+      Google: "#22c55e",
+      Meta: "#38bdf8",
+      Kimi: "#14b8a6",
+      Alibaba: "#f97316",
+      SpaceXAI: "#a78bfa",
+      DeepSeek: "#6366f1",
+      "Z AI": "#ec4899",
+      Mistral: "#facc15",
       Other: "#94a3b8",
     }};
     const CREATOR_PALETTE_LIGHT = {{
-      Anthropic: "#d97757",
+      Anthropic: "#b94a38",
       OpenAI: "#111827",
-      Google: "#1ea84f",
-      Meta: "#0088ff",
-      Kimi: "#0066ff",
-      Alibaba: "#ff6a00",
-      SpaceXAI: "#7164e7",
-      DeepSeek: "#1243f8",
-      "Z AI": "#0b7aff",
-      Mistral: "#f59e0b",
-      Other: "#9ca3af",
+      Google: "#16a34a",
+      Meta: "#0284c7",
+      Kimi: "#0d9488",
+      Alibaba: "#f59e0b",
+      SpaceXAI: "#7c3aed",
+      DeepSeek: "#4338ca",
+      "Z AI": "#db2777",
+      Mistral: "#ca8a04",
+      Other: "#64748b",
     }};
     const FALLBACK_CREATOR_COLORS = ["#0ea5e9", "#f43f5e", "#14b8a6", "#8b5cf6", "#f59e0b", "#84cc16", "#e11d48", "#0284c7"];
 
@@ -1562,12 +1563,14 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
           traces.push({{
             type: "scatter",
             mode: "lines",
-            name: segs.length === 1 ? `${{grp}} · ${{segs[0].family}}` : `${{grp}} · Reasoning families`,
+            name: colorMode !== "creator" ? grp : (segs.length === 1 ? `${{grp}} · ${{segs[0].family}}` : `${{grp}} · Reasoning families`),
+            legendgroup: grp,
+            legendrank: 20,
             x: xs,
             y: ys,
             line: {{ color: familyColorMap.get(grp), width: 1.5 }},
             opacity: paretoOnly ? 0.14 : (colorMode === "creator" ? 0.55 : 0.48),
-            showlegend: false,
+            showlegend: colorMode !== "creator",
             hoverinfo: "skip",
           }});
         }}
@@ -1589,6 +1592,7 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
             type: "scatter",
             mode: "markers",
             name: grp,
+            legendgroup: grp,
             x: items.map(plotX),
             y: items.map(r => r.intelligence_index),
             customdata: items.map(makeCustomData),
@@ -1611,6 +1615,7 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
           type: "scatter",
           mode: "markers",
           name: "Models",
+          legendrank: 10,
           x: speedRows.map(r => r[xKey]),
           y: speedRows.map(r => r.intelligence_index),
           customdata: speedRows.map(makeCustomData),
@@ -1771,7 +1776,7 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
       }});
       const hoverState = {{ hoverLineTraceIdx: traces.length - 1, scatterTraces, hoverLineColor, labelFamilies: placedLabelFamilies }};
       const layoutBase = baseLayout(tokens);
-      if (colorMode === "creator") {{
+      if (colorMode === "creator" || showFamilyLines) {{
         layoutBase.margin = {{ ...layoutBase.margin, t: 96 }};
       }}
       plotChart(divId, traces, {{
@@ -2106,14 +2111,22 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
         cb.value = c;
         cb.checked = true;
         if (cb.addEventListener) cb.addEventListener("change", () => {{ clearCustomPresetIfSelected(); redraw(); }});
+        let swatch = null;
         if (lbl.appendChild) {{
           const txt = ` ${{c}} (${{creatorCounts.get(c) || 0}})`;
           lbl.appendChild(cb);
           lbl.appendChild(document.createTextNode ? document.createTextNode(txt) : Object.assign(document.createElement("span"), {{ textContent: txt }}));
+          if (CREATOR_PALETTE_DARK[c]) {{
+            swatch = document.createElement("span");
+            swatch.className = "provider-swatch";
+            if (swatch.setAttribute) swatch.setAttribute("data-swatch-creator", c);
+            if (swatch.style) swatch.style.backgroundColor = CREATOR_PALETTE_DARK[c];
+            lbl.appendChild(swatch);
+          }}
           if (provContainer && provContainer.appendChild) provContainer.appendChild(lbl);
         }}
         providerChecks.set(c, cb);
-        providerItems.push({{ cb, lbl, nameLc: c.toLowerCase() }});
+        providerItems.push({{ cb, lbl, swatch, creator: c, nameLc: c.toLowerCase() }});
       }}
       if (provSearchInput && provSearchInput.addEventListener) {{
         provSearchInput.addEventListener("input", () => {{
@@ -2382,6 +2395,12 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
           document.documentElement.setAttribute("data-theme", theme);
         }}
         const tokens = themeTokens(theme);
+        const activePalette = tokens.isLight ? CREATOR_PALETTE_LIGHT : CREATOR_PALETTE_DARK;
+        for (const item of providerItems) {{
+          if (item.swatch && item.swatch.style && activePalette[item.creator]) {{
+            item.swatch.style.backgroundColor = activePalette[item.creator];
+          }}
+        }}
         if (scope === "all" || cachedFiltered.length === 0) {{
           cachedFiltered = applyFiltersAndExclusions(PAYLOAD.rows, {{
             creator,
