@@ -1,6 +1,9 @@
 import io
 import json
 import os
+import re
+import shutil
+import subprocess
 import tempfile
 import unittest
 import urllib.error
@@ -29,6 +32,19 @@ class SyncTests(unittest.TestCase):
             with patch.dict(os.environ, {}, clear=True):
                 with self.assertRaises((SystemExit, ValueError)):
                     load_api_key(env_file)
+
+    def test_load_api_key_handles_quoted_values_with_inline_comments(self):
+        from sync import load_api_key
+
+        with tempfile.TemporaryDirectory() as tmp:
+            env_file = Path(tmp) / ".env"
+            env_file.write_text('AA_API_KEY="aa_inline_dq" # comment\n', encoding="utf-8")
+            with patch.dict(os.environ, {}, clear=True):
+                self.assertEqual(load_api_key(env_file), "aa_inline_dq")
+
+            env_file.write_text("AA_API_KEY='aa_inline_sq' # comment\n", encoding="utf-8")
+            with patch.dict(os.environ, {}, clear=True):
+                self.assertEqual(load_api_key(env_file), "aa_inline_sq")
 
     def test_sync_merges_pages_dedups_and_writes_atomically(self):
         from sync import sync_language_models
@@ -239,6 +255,169 @@ class ChartTests(unittest.TestCase):
                 "chart-latency-cache",
             ):
                 self.assertIn(chart_id, html)
+
+    def _run_chart_js(self, models, *, scale="log", include_zero=True):
+        from build_charts import render_html
+
+        if not shutil.which("node"):
+            self.skipTest("node not available")
+        payload = {
+            "synced_at": "2026-11-24T15:00:00+00:00",
+            "tier": "free",
+            "intelligence_index_version": 5,
+            "count": len(models),
+            "data": models,
+        }
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / "charts.html"
+            render_html(payload, out_path=out)
+            html = out.read_text(encoding="utf-8")
+        data_json = re.search(
+            r'<script id="aa-data" type="application/json">(.*?)</script>',
+            html,
+            re.S,
+        ).group(1).replace("<\\/", "</")
+        js = re.findall(r"<script>(.*?)</script>", html, re.S)[-1]
+        harness = f"""
+const DATA_TEXT = {json.dumps(data_json)};
+const els = {{}};
+function mkEl(id) {{
+  return els[id] = els[id] || {{
+    id, value: "", checked: true, textContent: "", children: [],
+    appendChild(c) {{ this.children.push(c); }},
+    addEventListener() {{}}
+  }};
+}}
+els["aa-data"] = {{ textContent: DATA_TEXT }};
+els["creator-filter"] = mkEl("creator-filter");
+els["creator-filter"].value = "__ALL__";
+els["date-filter"] = mkEl("date-filter");
+els["scale-filter"] = mkEl("scale-filter");
+els["scale-filter"].value = {json.dumps(scale)};
+els["zero-filter"] = mkEl("zero-filter");
+els["zero-filter"].checked = {json.dumps(include_zero)};
+const PLOTS = {{}};
+global.document = {{
+  getElementById(id) {{ return els[id] || mkEl(id); }},
+  createElement() {{ return {{ value: "", textContent: "" }}; }},
+}};
+global.Plotly = {{
+  newPlot(id, traces, layout) {{ PLOTS[id] = {{ traces, layout }}; }},
+}};
+{js}
+console.log(JSON.stringify({{ plots: PLOTS, notes: {{ cost: els["note-cost"].textContent, blended: els["note-blended"].textContent }} }}));
+"""
+        proc = subprocess.run(["node", "-e", harness], capture_output=True, text=True, check=True)
+        return json.loads(proc.stdout)
+
+    def test_zero_cost_models_plotted_on_log_scale_and_toggled_by_checkbox(self):
+        models = self._sample_models()
+        # Give zero-model performance_v3 so it appears in all charts when enabled
+        models[0]["performance_v3"] = {
+            "mean_output_tokens_per_second": 50.0,
+            "mean_time_to_first_token_seconds": 1.0,
+            "mean_time_to_first_answer_token_seconds": 1.0,
+        }
+        res_on = self._run_chart_js(models, scale="log", include_zero=True)
+        cost_traces_on = res_on["plots"]["chart-cost"]["traces"]
+        zero_trace = [t for t in cost_traces_on if "$0" in t.get("name", "")]
+        self.assertEqual(len(zero_trace), 1)
+        self.assertEqual(len(zero_trace[0]["x"]), 1)
+        self.assertGreater(zero_trace[0]["x"][0], 0)
+        # Paid model (II 35, cost 1.25) AND zero model (II 20, cost 0) should both be on Pareto
+        pareto = [t for t in cost_traces_on if "Pareto" in t.get("name", "")][0]
+        self.assertEqual(pareto["y"], [20.0, 35.0])
+
+        res_off = self._run_chart_js(models, scale="log", include_zero=False)
+        cost_traces_off = res_off["plots"]["chart-cost"]["traces"]
+        self.assertEqual([t for t in cost_traces_off if "$0" in t.get("name", "")], [])
+        pareto_off = [t for t in cost_traces_off if "Pareto" in t.get("name", "")][0]
+        self.assertEqual(pareto_off["y"], [35.0])
+        # chart-wait uses TTFAT (seconds), not USD cost, so includeZero=False must keep zero-cost model
+        wait_models = res_off["plots"]["chart-wait"]["traces"][0]["y"]
+        self.assertEqual(sorted(wait_models), [20.0, 35.0])
+
+    def test_chart6_sorts_by_thinking_wait_not_total_ttfat(self):
+        models = [
+            {
+                "id": "pure-ttft",
+                "name": "Pure TTFT Slow",
+                "slug": "pure-ttft",
+                "release_date": "2026-09-01",
+                "model_creator": {"id": "c1", "name": "Acme"},
+                "evaluations": {"artificial_analysis_intelligence_index": 30.0},
+                "artificial_analysis_intelligence_index_cost": None,
+                "pricing": {},
+                "performance_v3": {
+                    "mean_output_tokens_per_second": 50.0,
+                    "mean_time_to_first_token_seconds": 100.0,
+                    "mean_time_to_first_answer_token_seconds": 100.0,
+                },
+            },
+            {
+                "id": "thinker",
+                "name": "Heavy Thinker",
+                "slug": "thinker",
+                "release_date": "2026-09-01",
+                "model_creator": {"id": "c1", "name": "Acme"},
+                "evaluations": {"artificial_analysis_intelligence_index": 32.0},
+                "artificial_analysis_intelligence_index_cost": None,
+                "pricing": {},
+                "performance_v3": {
+                    "mean_output_tokens_per_second": 50.0,
+                    "mean_time_to_first_token_seconds": 2.0,
+                    "mean_time_to_first_answer_token_seconds": 42.0,
+                },
+            },
+        ]
+        res = self._run_chart_js(models)
+        traces = res["plots"]["chart-latency-cache"]["traces"]
+        think_trace = [t for t in traces if "Thinking Wait" in t.get("name", "")][0]
+        # Topmost bar (last element because reversed for horizontal Plotly bar) must be Heavy Thinker
+        self.assertEqual(think_trace["y"][-1], "Heavy Thinker")
+
+    def test_timeline_frontier_is_deterministic_on_same_date_and_extends_to_latest(self):
+        m_low = {
+            "id": "m-low",
+            "name": "SameDay Low",
+            "slug": "m-low",
+            "release_date": "2026-09-01",
+            "model_creator": {"id": "c1", "name": "Acme"},
+            "evaluations": {"artificial_analysis_intelligence_index": 10.0},
+            "artificial_analysis_intelligence_index_cost": None,
+            "pricing": {},
+            "performance_v3": None,
+        }
+        m_high = {
+            "id": "m-high",
+            "name": "SameDay High",
+            "slug": "m-high",
+            "release_date": "2026-09-01",
+            "model_creator": {"id": "c1", "name": "Acme"},
+            "evaluations": {"artificial_analysis_intelligence_index": 25.0},
+            "artificial_analysis_intelligence_index_cost": None,
+            "pricing": {},
+            "performance_v3": None,
+        }
+        m_later_lower = {
+            "id": "m-later",
+            "name": "Later Lower",
+            "slug": "m-later",
+            "release_date": "2026-10-01",
+            "model_creator": {"id": "c1", "name": "Acme"},
+            "evaluations": {"artificial_analysis_intelligence_index": 18.0},
+            "artificial_analysis_intelligence_index_cost": None,
+            "pricing": {},
+            "performance_v3": None,
+        }
+        res_a = self._run_chart_js([m_low, m_high, m_later_lower])
+        res_b = self._run_chart_js([m_high, m_low, m_later_lower])
+        f_a = [t for t in res_a["plots"]["chart-timeline"]["traces"] if "Frontier" in t.get("name", "")][0]
+        f_b = [t for t in res_b["plots"]["chart-timeline"]["traces"] if "Frontier" in t.get("name", "")][0]
+        self.assertEqual(f_a["x"], f_b["x"])
+        self.assertEqual(f_a["y"], f_b["y"])
+        self.assertEqual(f_a["x"], ["2026-09-01", "2026-10-01"])
+        self.assertEqual(f_a["y"], [25.0, 25.0])
 
 
 if __name__ == "__main__":

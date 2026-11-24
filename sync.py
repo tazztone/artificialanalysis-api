@@ -26,8 +26,10 @@ def load_api_key(env_path: Path = Path(".env")) -> str:
             if key.strip() != "AA_API_KEY":
                 continue
             value = value.strip()
-            if len(value) >= 2 and value[0] == value[-1] and value[0] in ('"', "'"):
-                value = value[1:-1]
+            if value and value[0] in ('"', "'"):
+                quote = value[0]
+                end = value.find(quote, 1)
+                value = value[1:end] if end != -1 else value[1:].strip()
             else:
                 value = value.split("#", 1)[0].strip()
             if value:

@@ -226,33 +226,35 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
       return `<b>${{r.name}}</b> (${{r.creator}})<br>Released: ${{r.release_date || "n/a"}}<br>Intelligence: ${{fmt(r.intelligence_index)}}<br>Cost/Task: $${{fmt(r.cost_per_task)}}<br>Blended 3:1: $${{fmt(r.blended_price_3_to_1)}}/1M<br>Speed: ${{fmt(r.output_tps, " tok/s")}}<br>TTFAT: ${{fmt(r.ttfat_s, "s")}} (TTFT ${{fmt(r.ttft_s, "s")}})`;
     }}
 
-    function renderTradeoff(divId, noteId, rows, xKey, xLabel, title, scale, includeZero) {{
-      const withMetrics = rows.filter(r => r[xKey] !== null && r.intelligence_index !== null);
-      const zeroRows = withMetrics.filter(r => r[xKey] === 0);
+    function renderTradeoff(divId, noteId, rows, xKey, xLabel, title, scale, includeZero, isCostChart = true) {{
+      const withMetrics = rows.filter(r => r[xKey] !== null && r.intelligence_index !== null && r[xKey] >= 0);
       const posRows = withMetrics.filter(r => r[xKey] > 0);
-      const plotted = scale === "log" ? posRows : (includeZero ? withMetrics : posRows);
-      const frontier = paretoFrontier(plotted, xKey, "intelligence_index");
+      const zeroRows = isCostChart && includeZero ? withMetrics.filter(r => r[xKey] === 0) : [];
+      const candidateRows = isCostChart ? (includeZero ? withMetrics : posRows) : (scale === "log" ? posRows : withMetrics);
+      const frontier = paretoFrontier(candidateRows, xKey, "intelligence_index");
+      const logFloor = posRows.length > 0 ? Math.min(...posRows.map(r => r[xKey])) * 0.35 : 0.0001;
+      const plotX = r => (scale === "log" && r[xKey] === 0) ? logFloor : r[xKey];
+      const mainRows = isCostChart ? posRows : candidateRows;
 
       if (noteId) {{
         const noteEl = document.getElementById(noteId);
-        if (scale === "log" && zeroRows.length > 0) {{
-          const names = zeroRows.slice(0, 6).map(r => `${{r.name}} (II ${{r.intelligence_index}})`).join(", ");
-          noteEl.textContent = `$0-cost models (${{zeroRows.length}}) omitted on log X axis — switch X Scale to Linear to plot at $0: ${{names}}${{zeroRows.length > 6 ? "..." : ""}}`;
+        if (zeroRows.length > 0 && scale === "log") {{
+          noteEl.textContent = `${{mainRows.length}} paid + ${{zeroRows.length}} $0 models (plotted at left-edge log floor); ${{frontier.length}} on Pareto frontier.`;
         }} else {{
-          noteEl.textContent = `${{plotted.length}} models plotted (${{frontier.length}} on Pareto frontier).`;
+          noteEl.textContent = `${{mainRows.length + zeroRows.length}} models plotted (${{frontier.length}} on Pareto frontier).`;
         }}
       }}
 
-      const colors = plotted.map(r => r.output_tps);
-      const sizes = plotted.map(r => r.output_tps ? Math.max(8, Math.min(24, 6 + Math.sqrt(r.output_tps))) : 9);
+      const colors = mainRows.map(r => r.output_tps);
+      const sizes = mainRows.map(r => r.output_tps ? Math.max(8, Math.min(24, 6 + Math.sqrt(r.output_tps))) : 9);
       const traces = [
         {{
           type: "scatter",
           mode: "markers",
           name: "Models",
-          x: plotted.map(r => r[xKey]),
-          y: plotted.map(r => r.intelligence_index),
-          text: plotted.map(hoverText),
+          x: mainRows.map(r => r[xKey]),
+          y: mainRows.map(r => r.intelligence_index),
+          text: mainRows.map(hoverText),
           hovertemplate: "%{{text}}<extra></extra>",
           marker: {{
             size: sizes,
@@ -263,18 +265,30 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
             line: {{ width: 1, color: "#0f172a" }},
           }},
         }},
-        {{
-          type: "scatter",
-          mode: "lines+markers",
-          name: "Pareto Frontier",
-          x: frontier.map(r => r[xKey]),
-          y: frontier.map(r => r.intelligence_index),
-          text: frontier.map(r => `<b>Pareto:</b> ${{r.name}}`),
-          hovertemplate: "%{{text}}<extra></extra>",
-          line: {{ color: "#f97316", width: 2, dash: "dash" }},
-          marker: {{ size: 7, color: "#f97316" }},
-        }},
       ];
+      if (zeroRows.length > 0) {{
+        traces.push({{
+          type: "scatter",
+          mode: "markers",
+          name: scale === "log" ? "$0 Models (log floor)" : "$0 Models",
+          x: zeroRows.map(plotX),
+          y: zeroRows.map(r => r.intelligence_index),
+          text: zeroRows.map(hoverText),
+          hovertemplate: "%{{text}}<extra></extra>",
+          marker: {{ size: 11, symbol: "diamond", color: "#22d3ee", line: {{ width: 1, color: "#0f172a" }} }},
+        }});
+      }}
+      traces.push({{
+        type: "scatter",
+        mode: "lines+markers",
+        name: "Pareto Frontier",
+        x: frontier.map(plotX),
+        y: frontier.map(r => r.intelligence_index),
+        text: frontier.map(r => `<b>Pareto:</b> ${{r.name}}`),
+        hovertemplate: "%{{text}}<extra></extra>",
+        line: {{ color: "#f97316", width: 2, dash: "dash" }},
+        marker: {{ size: 7, color: "#f97316" }},
+      }});
       Plotly.newPlot(divId, traces, {{
         ...BASE_LAYOUT,
         title,
@@ -312,7 +326,7 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
     function renderTimeline(rows) {{
       const valid = rows
         .filter(r => r.release_date && r.intelligence_index !== null)
-        .sort((a, b) => a.release_date.localeCompare(b.release_date));
+        .sort((a, b) => a.release_date.localeCompare(b.release_date) || (a.intelligence_index - b.intelligence_index) || a.name.localeCompare(b.name));
       const counts = {{}};
       for (const r of valid) counts[r.creator] = (counts[r.creator] || 0) + 1;
       const topCreators = Object.entries(counts).sort((a, b) => b[1] - a[1]).slice(0, 7).map(x => x[0]);
@@ -331,10 +345,21 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
         hovertemplate: "%{{text}}<extra></extra>",
         marker: {{ size: 9 }},
       }}));
+      const maxByDate = new Map();
+      for (const r of valid) {{
+        const prev = maxByDate.get(r.release_date);
+        if (prev === undefined || r.intelligence_index > prev) maxByDate.set(r.release_date, r.intelligence_index);
+      }}
       const frontier = [];
       let maxII = -Infinity;
-      for (const r of valid) {{
-        if (r.intelligence_index > maxII) {{ maxII = r.intelligence_index; frontier.push(r); }}
+      for (const [date, ii] of maxByDate.entries()) {{
+        if (ii > maxII) {{ maxII = ii; frontier.push({{ release_date: date, intelligence_index: ii }}); }}
+      }}
+      if (frontier.length > 0) {{
+        const lastDate = valid[valid.length - 1].release_date;
+        if (frontier[frontier.length - 1].release_date < lastDate) {{
+          frontier.push({{ release_date: lastDate, intelligence_index: maxII }});
+        }}
       }}
       traces.push({{
         type: "scatter",
@@ -354,8 +379,8 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
 
     function renderLatencyAndCache(rows) {{
       const waitTop = rows
-        .filter(r => r.ttft_s !== null && r.ttfat_s !== null)
-        .sort((a, b) => b.ttfat_s - a.ttfat_s)
+        .filter(r => r.ttft_s !== null && r.thinking_wait_s !== null && r.thinking_wait_s > 0)
+        .sort((a, b) => (b.thinking_wait_s - a.thinking_wait_s) || (b.ttfat_s - a.ttfat_s))
         .slice(0, 15)
         .reverse();
       const cacheTop = rows
@@ -398,7 +423,7 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
       Plotly.newPlot("chart-latency-cache", traces, {{
         ...BASE_LAYOUT,
         barmode: "stack",
-        title: "Latency Breakdown (Top 15 TTFAT) & Prompt-Cache Discount %",
+        title: "Thinking Wait Breakdown (Top 15 Thinking Wait) & Prompt-Cache Discount %",
         margin: {{ l: 220, r: 28, t: 56, b: 52 }},
         xaxis: {{ domain: [0, 1], anchor: "y", title: "Seconds", gridcolor: "#1e293b" }},
         yaxis: {{ domain: [0.56, 1], anchor: "x" }},
@@ -431,9 +456,9 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
         document.getElementById("summary-meta").textContent =
           `II v${{PAYLOAD.intelligence_index_version}} · ${{filtered.length}}/${{PAYLOAD.rows.length}} models · synced ${{PAYLOAD.synced_at}}`;
 
-        renderTradeoff("chart-cost", "note-cost", filtered, "cost_per_task", "Cost per Task (USD)", "Intelligence Index vs. Cost per Task vs. Output Speed", scale, includeZero);
-        renderTradeoff("chart-wait", null, filtered, "ttfat_s", "Mean Time to First Answer Token (s)", "Intelligence Index vs. Wait Time (TTFAT) vs. Output Speed", scale, includeZero);
-        renderTradeoff("chart-blended", "note-blended", filtered, "blended_price_3_to_1", "Blended 3:1 Price ($ / 1M tokens)", "Intelligence Index vs. Blended 3:1 Price vs. Output Speed", scale, includeZero);
+        renderTradeoff("chart-cost", "note-cost", filtered, "cost_per_task", "Cost per Task (USD)", "Intelligence Index vs. Cost per Task vs. Output Speed", scale, includeZero, true);
+        renderTradeoff("chart-wait", null, filtered, "ttfat_s", "Mean Time to First Answer Token (s)", "Intelligence Index vs. Wait Time (TTFAT) vs. Output Speed", scale, includeZero, false);
+        renderTradeoff("chart-blended", "note-blended", filtered, "blended_price_3_to_1", "Blended 3:1 Price ($ / 1M tokens)", "Intelligence Index vs. Blended 3:1 Price vs. Output Speed", scale, includeZero, true);
         renderCapabilities(filtered);
         renderTimeline(filtered);
         renderLatencyAndCache(filtered);
