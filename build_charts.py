@@ -153,8 +153,7 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
     .jump-nav a:hover {{ color:var(--text); border-color:var(--border); }}
     .controls {{ background:var(--controls-bg); padding:10px 24px; border-bottom:1px solid var(--border); display:flex; flex-wrap:wrap; gap:12px 18px; align-items:center; font-size:0.84rem; }}
     .controls[hidden] {{ display:none; }}
-    .control-group {{ display:flex; flex-wrap:wrap; gap:10px 12px; align-items:center; padding-right:14px; border-right:1px solid var(--border); }}
-    .control-group:last-child {{ border-right:0; padding-right:0; }}
+    .control-group {{ display:flex; flex-wrap:wrap; gap:10px 12px; align-items:center; }}
     .group-label {{ font-size:0.72rem; text-transform:uppercase; letter-spacing:0.05em; color:var(--muted); font-weight:600; }}
     .controls label {{ display:flex; align-items:center; gap:6px; }}
     select, input[type="date"], input[type="search"], input[type="text"] {{ background:var(--card); color:var(--text); border:1px solid var(--border); border-radius:6px; padding:4px 8px; }}
@@ -175,7 +174,7 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
     .card {{ background:var(--card); border:1px solid var(--border); border-radius:10px; padding:14px; scroll-margin-top:46px; }}
     .card-note {{ font-size:0.8rem; color:var(--muted); margin:4px 0 8px; }}
     .chart {{ width:100%; height:480px; }}
-    .hover-inspector {{ min-height:44px; box-sizing:border-box; padding:6px 10px; margin:0 0 6px; font-size:0.78rem; line-height:1.35; color:var(--muted); border:1px dashed var(--border); border-radius:6px; overflow:hidden; }}
+    .hover-inspector {{ min-height:68px; box-sizing:border-box; padding:6px 10px; margin:0 0 6px; font-size:0.78rem; line-height:1.35; color:var(--muted); border:1px dashed var(--border); border-radius:6px; overflow:hidden; }}
     .hover-inspector.is-pinned {{ border-style:solid; border-color:var(--accent); color:var(--text); }}
     .inspector-actions {{ display:flex; flex-wrap:wrap; gap:6px; margin-top:6px; }}
     .inspector-btn {{ background:var(--btn-bg); color:var(--btn-text); border:1px solid var(--border); border-radius:5px; padding:2px 8px; cursor:pointer; font-size:0.75rem; }}
@@ -448,7 +447,7 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
       }}];
     }}
 
-    function formatInspectorData(d) {{
+    function formatInspectorData(d, isPinned = false) {{
       if (!d) return "";
       const parts = [
         `<b>${{escHtml(d.name)}}</b> (${{escHtml(d.creator || "n/a")}})`,
@@ -459,7 +458,7 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
         `Speed: ${{fmt(d.output_tps, " tok/s")}}`,
         `TTFAT: ${{fmt(d.ttfat_s, "s")}} (TTFT ${{fmt(d.ttft_s, "s")}})`,
       ];
-      return parts.join(" · ") + `<br><i>Click to hide model</i>`;
+      return parts.join(" · ") + (isPinned ? "<br><i>Pinned · Esc to unpin</i>" : "<br><i>Click to pin actions (Click to hide / filter)</i>");
     }}
 
     const pinnedByChart = new Map();
@@ -469,6 +468,9 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
       if (!el) return;
       const activeDatum = datum || pinnedByChart.get(divId) || null;
       const isPinned = Boolean(!datum && pinnedByChart.has(divId)) || Boolean(pinHandlers);
+      const stateKey = activeDatum ? `${{activeDatum.id || activeDatum.name}}|${{isPinned ? 1 : 0}}` : "EMPTY";
+      if (!pinHandlers && el.__aaLastInspectorKey === stateKey) return;
+      el.__aaLastInspectorKey = stateKey;
       if ("className" in el) {{
         el.className = isPinned ? "hover-inspector is-pinned" : "hover-inspector";
       }}
@@ -476,7 +478,7 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
         el.innerHTML = "Hover a point for details.";
         return;
       }}
-      el.innerHTML = formatInspectorData(activeDatum);
+      el.innerHTML = formatInspectorData(activeDatum, isPinned);
       const handlers = pinHandlers || (isPinned ? el.__aaPinHandlers : null);
       if (isPinned && handlers && typeof document.createElement === "function" && typeof el.appendChild === "function") {{
         el.__aaPinHandlers = handlers;
@@ -513,6 +515,7 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
         font: {{ color: tokens.text }},
         margin: {{ l: 64, r: 28, t: 84, b: 56 }},
         hovermode: "closest",
+        hoverdistance: 14,
         modebar: {{ bgcolor: "transparent", color: tokens.muted, activecolor: tokens.accent }},
       }};
     }}
@@ -946,40 +949,170 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
       }};
     }}
 
+    function applyFamilyHoverVisual(gd, hoverState, datum) {{
+      const scatterLayer = gd && typeof gd.querySelector === "function" ? gd.querySelector(".scatterlayer") : null;
+      if (!scatterLayer || !hoverState) return false;
+      const traceMap = new Map((hoverState.scatterTraces || []).map(st => [st.traceIdx, st]));
+      const targetKey = datum && datum.familyKey ? datum.familyKey : null;
+      const traceEls = scatterLayer.querySelectorAll ? scatterLayer.querySelectorAll("g.trace") : [];
+      for (const g of traceEls) {{
+        const d0 = g.__data__ && g.__data__[0];
+        const tIdx = d0 && d0.trace && typeof d0.trace.index === "number" ? d0.trace.index : -1;
+        const st = traceMap.get(tIdx);
+        if (!st) continue;
+        const pts = g.querySelectorAll ? g.querySelectorAll("path.point") : [];
+        for (const ptEl of pts) {{
+          if (!ptEl.style) continue;
+          if (!targetKey) {{
+            ptEl.style.opacity = "";
+          }} else {{
+            const pIdx = ptEl.__data__ && typeof ptEl.__data__.i === "number" ? ptEl.__data__.i : -1;
+            const pt = st.points[pIdx];
+            ptEl.style.opacity = (pt && pt.familyKey === targetKey) ? "1" : "0.12";
+          }}
+        }}
+      }}
+      let overlay = scatterLayer.querySelector ? scatterLayer.querySelector(".aa-hover-family-layer") : null;
+      const svgNs = "http://www.w3.org/2000/svg";
+      if (!overlay && typeof document !== "undefined" && typeof document.createElementNS === "function") {{
+        overlay = document.createElementNS(svgNs, "g");
+        if (overlay.setAttribute) {{
+          overlay.setAttribute("class", "aa-hover-family-layer");
+          overlay.setAttribute("pointer-events", "none");
+        }}
+        if (scatterLayer.appendChild) scatterLayer.appendChild(overlay);
+      }}
+      if (overlay) {{
+        if (typeof overlay.replaceChildren === "function") {{
+          overlay.replaceChildren();
+        }} else if (overlay.firstChild && typeof overlay.removeChild === "function") {{
+          while (overlay.firstChild) overlay.removeChild(overlay.firstChild);
+        }}
+        if (targetKey && gd._fullLayout && gd._fullLayout.xaxis && gd._fullLayout.yaxis && typeof document !== "undefined" && typeof document.createElementNS === "function") {{
+          const upd = computeFamilyHoverUpdate(hoverState, datum);
+          if (upd.lineVisible) {{
+            const xa = gd._fullLayout.xaxis;
+            const ya = gd._fullLayout.yaxis;
+            const toPx = (ax, v) => {{
+              if (typeof ax.d2p === "function") return ax.d2p(v);
+              if (typeof ax.c2p === "function") return ax.c2p(ax.type === "log" ? Math.log10(v) : v);
+              return NaN;
+            }};
+            const coords = [];
+            for (let i = 0; i < upd.lineX.length; i++) {{
+              const px = toPx(xa, upd.lineX[i]);
+              const py = toPx(ya, upd.lineY[i]);
+              if (Number.isFinite(px) && Number.isFinite(py)) coords.push([px, py]);
+            }}
+            if (coords.length >= 2) {{
+              const strokeColor = hoverState.hoverLineColor || "#f8fafc";
+              const path = document.createElementNS(svgNs, "path");
+              path.setAttribute("d", coords.map(([x, y], idx) => `${{idx === 0 ? "M" : "L"}} ${{x.toFixed(1)}} ${{y.toFixed(1)}}`).join(" "));
+              path.setAttribute("fill", "none");
+              path.setAttribute("stroke", strokeColor);
+              path.setAttribute("stroke-width", "2.5");
+              path.setAttribute("stroke-linecap", "round");
+              path.setAttribute("stroke-linejoin", "round");
+              overlay.appendChild(path);
+              for (const [cx, cy] of coords) {{
+                const circle = document.createElementNS(svgNs, "circle");
+                circle.setAttribute("cx", cx.toFixed(1));
+                circle.setAttribute("cy", cy.toFixed(1));
+                circle.setAttribute("r", "6.5");
+                circle.setAttribute("fill", "none");
+                circle.setAttribute("stroke", strokeColor);
+                circle.setAttribute("stroke-width", "2");
+                overlay.appendChild(circle);
+              }}
+            }}
+          }}
+        }}
+      }}
+      return true;
+    }}
+
     function attachFamilyHover(divId, hoverState, onModelClick) {{
       const gd = document.getElementById(divId);
       if (!gd || typeof gd.on !== "function") return;
       gd.__aaHoverState = hoverState;
       gd.__aaOnModelClick = onModelClick;
+      gd.__aaActiveFamilyKey = null;
+      if (gd.__aaUnhoverTimer && typeof clearTimeout === "function") {{
+        clearTimeout(gd.__aaUnhoverTimer);
+        gd.__aaUnhoverTimer = null;
+      }}
+      if (gd.__aaRafId && typeof cancelAnimationFrame === "function") {{
+        cancelAnimationFrame(gd.__aaRafId);
+        gd.__aaRafId = null;
+      }}
       if (typeof gd.removeAllListeners === "function") {{
         gd.removeAllListeners("plotly_hover");
         gd.removeAllListeners("plotly_unhover");
         gd.removeAllListeners("plotly_click");
+        gd.removeAllListeners("plotly_relayout");
       }}
+      if (gd.__aaMouseLeave && typeof gd.removeEventListener === "function") {{
+        gd.removeEventListener("mouseleave", gd.__aaMouseLeave);
+      }}
+      const scheduleVisualHover = datum => {{
+        if (gd.__aaUnhoverTimer && typeof clearTimeout === "function") {{
+          clearTimeout(gd.__aaUnhoverTimer);
+          gd.__aaUnhoverTimer = null;
+        }}
+        const nextKey = datum && datum.familyKey ? datum.familyKey : null;
+        if (nextKey === gd.__aaActiveFamilyKey) return;
+        const applyVisual = () => {{
+          gd.__aaRafId = null;
+          gd.__aaActiveFamilyKey = nextKey;
+          applyFamilyHoverVisual(gd, gd.__aaHoverState, datum);
+        }};
+        if (typeof requestAnimationFrame === "function") {{
+          if (gd.__aaRafId && typeof cancelAnimationFrame === "function") cancelAnimationFrame(gd.__aaRafId);
+          gd.__aaRafId = requestAnimationFrame(applyVisual);
+        }} else {{
+          applyVisual();
+        }}
+      }};
+      const clearVisualHoverImmediate = () => {{
+        if (gd.__aaUnhoverTimer && typeof clearTimeout === "function") {{
+          clearTimeout(gd.__aaUnhoverTimer);
+          gd.__aaUnhoverTimer = null;
+        }}
+        if (gd.__aaRafId && typeof cancelAnimationFrame === "function") {{
+          cancelAnimationFrame(gd.__aaRafId);
+          gd.__aaRafId = null;
+        }}
+        gd.__aaActiveFamilyKey = null;
+        applyFamilyHoverVisual(gd, gd.__aaHoverState, null);
+      }};
       gd.on("plotly_hover", ev => {{
         const pt = ev && ev.points && ev.points[0];
         const datum = pt && pt.customdata;
         if (datum) setInspector(divId, datum);
         if (!datum || !datum.familyKey || !gd.__aaHoverState) return;
-        const upd = computeFamilyHoverUpdate(gd.__aaHoverState, datum);
-        if (typeof Plotly !== "undefined" && typeof Plotly.restyle === "function") {{
-          if (upd.traceIndices.length > 0) {{
-            Plotly.restyle(gd, {{ "marker.opacity": upd.opacities }}, upd.traceIndices);
-          }}
-          Plotly.restyle(gd, {{ x: [upd.lineX], y: [upd.lineY], visible: [upd.lineVisible] }}, [gd.__aaHoverState.hoverLineTraceIdx]);
-        }}
+        scheduleVisualHover(datum);
       }});
       gd.on("plotly_unhover", () => {{
         setInspector(divId, null);
         if (!gd.__aaHoverState) return;
-        const upd = computeFamilyHoverUpdate(gd.__aaHoverState, null);
-        if (typeof Plotly !== "undefined" && typeof Plotly.restyle === "function") {{
-          if (upd.traceIndices.length > 0) {{
-            Plotly.restyle(gd, {{ "marker.opacity": upd.opacities }}, upd.traceIndices);
-          }}
-          Plotly.restyle(gd, {{ x: [[]], y: [[]], visible: [false] }}, [gd.__aaHoverState.hoverLineTraceIdx]);
+        if (typeof window !== "undefined" && typeof setTimeout === "function") {{
+          if (gd.__aaUnhoverTimer) clearTimeout(gd.__aaUnhoverTimer);
+          gd.__aaUnhoverTimer = setTimeout(() => {{
+            gd.__aaUnhoverTimer = null;
+            scheduleVisualHover(null);
+          }}, 50);
+        }} else {{
+          scheduleVisualHover(null);
         }}
       }});
+      gd.on("plotly_relayout", clearVisualHoverImmediate);
+      gd.__aaMouseLeave = () => {{
+        clearVisualHoverImmediate();
+        setInspector(divId, null);
+      }};
+      if (typeof gd.addEventListener === "function") {{
+        gd.addEventListener("mouseleave", gd.__aaMouseLeave);
+      }}
       gd.on("plotly_click", ev => {{
         const pt = ev && ev.points && ev.points[0];
         const datum = pt && pt.customdata;
@@ -1300,7 +1433,7 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
         line: {{ color: hoverLineColor, width: 2.5 }},
         marker: {{ size: 13, symbol: "circle-open", color: hoverLineColor, line: {{ width: 2, color: hoverLineColor }} }},
       }});
-      const hoverState = {{ hoverLineTraceIdx: traces.length - 1, scatterTraces }};
+      const hoverState = {{ hoverLineTraceIdx: traces.length - 1, scatterTraces, hoverLineColor }};
       const layoutBase = baseLayout(tokens);
       if (colorMode === "creator") {{
         layoutBase.margin = {{ ...layoutBase.margin, t: 96 }};
@@ -1447,9 +1580,15 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
         }}
         tgd.on("plotly_hover", ev => {{
           const pt = ev && ev.points && ev.points[0];
-          if (pt && pt.customdata) setInspector("chart-timeline", pt.customdata);
+          const datum = pt && pt.customdata;
+          if (!datum || tgd.__aaLastHoverId === (datum.id || datum.name)) return;
+          tgd.__aaLastHoverId = datum.id || datum.name;
+          setInspector("chart-timeline", datum);
         }});
-        tgd.on("plotly_unhover", () => setInspector("chart-timeline", null));
+        tgd.on("plotly_unhover", () => {{
+          tgd.__aaLastHoverId = null;
+          setInspector("chart-timeline", null);
+        }});
         tgd.on("plotly_click", ev => {{
           const pt = ev && ev.points && ev.points[0];
           const datum = pt && pt.customdata;
