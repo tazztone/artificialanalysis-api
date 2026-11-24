@@ -255,8 +255,7 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
           zeroMarker: "#0891b2",
           zeroStroke: "#ffffff",
           noSpeed: "#64748b",
-          sweetSpotFill: "rgba(22, 163, 74, 0.08)",
-          sweetSpotBorder: "rgba(22, 163, 74, 0.35)",
+          sweetSpotStepFill: "rgba(22, 163, 74, 0.014)",
           sweetSpotText: "rgba(21, 128, 61, 0.85)",
           capColorscale: "YlGnBu",
         }};
@@ -275,11 +274,31 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
         zeroMarker: "#22d3ee",
         zeroStroke: "#0f172a",
         noSpeed: "#94a3b8",
-        sweetSpotFill: "rgba(34, 197, 94, 0.08)",
-        sweetSpotBorder: "rgba(34, 197, 94, 0.35)",
+        sweetSpotStepFill: "rgba(34, 197, 94, 0.018)",
         sweetSpotText: "rgba(134, 239, 172, 0.8)",
         capColorscale: "YlGnBu",
       }};
+    }}
+
+    function buildSweetSpotShapes(tokens) {{
+      const steps = 16;
+      const shapes = [];
+      for (let i = 1; i <= steps; i += 1) {{
+        const t = i / steps;
+        shapes.push({{
+          type: "rect",
+          xref: "paper",
+          yref: "paper",
+          x0: 0,
+          x1: 0.72 * t,
+          y0: 1 - 0.62 * t,
+          y1: 1,
+          fillcolor: tokens.sweetSpotStepFill,
+          line: {{ width: 0 }},
+          layer: "below",
+        }});
+      }}
+      return shapes;
     }}
 
     function baseLayout(tokens) {{
@@ -516,6 +535,28 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
       }}
 
       const traces = [];
+      const isParetoLabeled = labelMode === "pareto";
+      const paretoColor = colorMode === "creator" ? (tokens.isLight ? "#111827" : "#f97316") : tokens.paretoLine;
+      traces.push({{
+        type: "scatter",
+        mode: isParetoLabeled ? "lines+markers+text" : "lines+markers",
+        name: "Pareto Frontier",
+        legendrank: 100,
+        x: frontier.map(plotX),
+        y: frontier.map(r => r.intelligence_index),
+        text: isParetoLabeled ? frontier.map(r => shortLabel(r.name)) : frontier.map(r => `<b>Pareto:</b> ${{escHtml(r.name)}}`),
+        textposition: isParetoLabeled ? frontier.map((r, i) => edgeTextPos(normCoord(plotX(r), xMinPlot, xMaxPlot, scale === "log"), i)) : undefined,
+        textfont: isParetoLabeled ? {{ size: 10, color: tokens.paretoLabel }} : undefined,
+        hovertext: frontier.map(r => `<b>Pareto:</b> ${{escHtml(r.name)}}`),
+        hovertemplate: "%{{hovertext}}<extra></extra>",
+        line: {{ color: paretoColor, width: 2, dash: colorMode === "creator" ? "dot" : "dash" }},
+        marker: {{
+          size: 14,
+          symbol: "circle-open",
+          color: paretoColor,
+          line: {{ width: 2, color: paretoColor }},
+        }},
+      }});
       const familyEndpoints = [];
       if (colorMode === "creator") {{
         const counts = {{}};
@@ -632,22 +673,6 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
           }});
         }}
       }}
-      const isParetoLabeled = labelMode === "pareto";
-      const paretoColor = colorMode === "creator" ? (tokens.isLight ? "#111827" : "#f97316") : tokens.paretoLine;
-      traces.push({{
-        type: "scatter",
-        mode: isParetoLabeled ? "lines+markers+text" : "lines+markers",
-        name: "Pareto Frontier",
-        x: frontier.map(plotX),
-        y: frontier.map(r => r.intelligence_index),
-        text: isParetoLabeled ? frontier.map(r => shortLabel(r.name)) : frontier.map(r => `<b>Pareto:</b> ${{escHtml(r.name)}}`),
-        textposition: isParetoLabeled ? frontier.map((r, i) => edgeTextPos(normCoord(plotX(r), xMinPlot, xMaxPlot, scale === "log"), i)) : undefined,
-        textfont: isParetoLabeled ? {{ size: 10, color: tokens.paretoLabel }} : undefined,
-        hovertext: frontier.map(r => `<b>Pareto:</b> ${{escHtml(r.name)}}`),
-        hovertemplate: "%{{hovertext}}<extra></extra>",
-        line: {{ color: paretoColor, width: 2, dash: colorMode === "creator" ? "dot" : "dash" }},
-        marker: {{ size: 7, color: paretoColor }},
-      }});
       if (labelMode === "auto") {{
         const autoCandidates = [];
         const seenIds = new Set();
@@ -696,53 +721,20 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
         const span = xMaxPlot - xMinPlot;
         xaxisCfg.range = span > 0 ? [xMinPlot - 0.05 * span, xMaxPlot * 1.15] : [xMinPlot - 0.1, xMaxPlot * 1.15 + 0.1];
       }}
-      const shapes = [];
+      const shapes = candidateRows.length >= 4 ? buildSweetSpotShapes(tokens) : [];
       const annotations = [];
       if (candidateRows.length >= 4) {{
-        const xForMed = scale === "log" ? posRows.map(r => r[xKey]) : plottedXs;
-        const medX = median(xForMed);
-        const medY = median(plottedYs);
-        const ySpan = Math.max(1, yMaxPlot - yMinPlot);
-        const yCut = Math.min(Math.max(35, medY), yMaxPlot - ySpan * 0.08);
-        if (medX !== null && medX > xMinPlot && yCut < yMaxPlot) {{
-          shapes.push({{
-            type: "rect",
-            xref: "x",
-            yref: "y",
-            x0: xMinPlot,
-            x1: medX,
-            y0: yCut,
-            y1: yMaxPlot,
-            fillcolor: tokens.sweetSpotFill,
-            line: {{ width: 1, dash: "dot", color: tokens.sweetSpotBorder }},
-            layer: "below",
-          }});
-          if (tokens.isLight) {{
-            shapes.push({{
-              type: "rect",
-              xref: "x",
-              yref: "y",
-              x0: medX,
-              x1: xMaxPlot,
-              y0: yMinPlot,
-              y1: yCut,
-              fillcolor: "rgba(148, 163, 184, 0.06)",
-              line: {{ width: 0 }},
-              layer: "below",
-            }});
-          }}
-          annotations.push({{
-            xref: "x",
-            yref: "y",
-            x: xMinPlot,
-            y: yMaxPlot,
-            xanchor: "left",
-            yanchor: "top",
-            text: "Sweet Spot",
-            showarrow: false,
-            font: {{ size: 11, color: tokens.sweetSpotText }},
-          }});
-        }}
+        annotations.push({{
+          xref: "paper",
+          yref: "paper",
+          x: 0.012,
+          y: 0.975,
+          xanchor: "left",
+          yanchor: "top",
+          text: "Sweet Spot",
+          showarrow: false,
+          font: {{ size: 11, color: tokens.sweetSpotText }},
+        }});
       }}
       const layoutBase = baseLayout(tokens);
       if (colorMode === "creator") {{

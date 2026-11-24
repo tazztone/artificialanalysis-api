@@ -397,7 +397,7 @@ console.log(JSON.stringify({{
         pareto_off = [t for t in cost_traces_off if "Pareto" in t.get("name", "")][0]
         self.assertEqual(pareto_off["y"], [35.0])
         # chart-wait uses TTFAT (seconds), not USD cost, so includeZero=False must keep zero-cost model
-        wait_models = res_off["plots"]["chart-wait"]["traces"][0]["y"]
+        wait_models = [t for t in res_off["plots"]["chart-wait"]["traces"] if t.get("name") == "Models"][0]["y"]
         self.assertEqual(sorted(wait_models), [20.0, 35.0])
 
     def test_chart6_sorts_by_thinking_wait_not_total_ttfat(self):
@@ -826,10 +826,31 @@ console.log(JSON.stringify({{ costTicks, timeTicks }}));
         ]
         res_all = self._run_chart_js(models, min_ii="0")
         shapes = res_all["plots"]["chart-cost"]["layout"].get("shapes", [])
-        self.assertGreaterEqual(len(shapes), 1)
-        self.assertEqual(shapes[0]["type"], "rect")
+        self.assertGreaterEqual(len(shapes), 12)
+        for s in shapes:
+            self.assertEqual(s["type"], "rect")
+            self.assertEqual(s["xref"], "paper")
+            self.assertEqual(s["yref"], "paper")
+            self.assertEqual(s["layer"], "below")
+            self.assertEqual(s["line"]["width"], 0)
         annotations = res_all["plots"]["chart-cost"]["layout"].get("annotations", [])
-        self.assertTrue(any("Sweet Spot" in a.get("text", "") for a in annotations))
+        sweet_anns = [a for a in annotations if "Sweet Spot" in a.get("text", "")]
+        self.assertEqual(len(sweet_anns), 1)
+        self.assertEqual(sweet_anns[0]["xref"], "paper")
+        self.assertEqual(sweet_anns[0]["yref"], "paper")
+        self.assertLess(sweet_anns[0]["x"], 0.05)
+        self.assertGreater(sweet_anns[0]["y"], 0.9)
+
+        # Pareto trace uses hollow rings, precedes Models trace, and sets legendrank
+        traces = res_all["plots"]["chart-cost"]["traces"]
+        pareto_idx = next(i for i, t in enumerate(traces) if t.get("name") == "Pareto Frontier")
+        models_idx = next(i for i, t in enumerate(traces) if t.get("name") == "Models")
+        self.assertLess(pareto_idx, models_idx)
+        pareto_trace = traces[pareto_idx]
+        self.assertEqual(pareto_trace["marker"]["symbol"], "circle-open")
+        self.assertEqual(pareto_trace["marker"]["size"], 14)
+        self.assertEqual(pareto_trace["marker"]["line"]["width"], 2)
+        self.assertGreaterEqual(pareto_trace.get("legendrank", 0), 100)
 
         res_35 = self._run_chart_js(models, min_ii="35")
         main_y = [t for t in res_35["plots"]["chart-cost"]["traces"] if t.get("name") == "Models"][0]["y"]
