@@ -294,6 +294,7 @@ class ChartTests(unittest.TestCase):
         preset="__NONE__",
         exclude_models="",
         trigger_reset=False,
+        show_family_lines=False,
     ):
         from build_charts import render_html
 
@@ -350,6 +351,8 @@ els["preset-filter"] = mkEl("preset-filter");
 els["preset-filter"].value = {json.dumps(preset)};
 els["exclude-models"] = mkEl("exclude-models");
 els["exclude-models"].value = {json.dumps(exclude_models)};
+els["show-family-lines"] = mkEl("show-family-lines");
+els["show-family-lines"].checked = {json.dumps(show_family_lines)};
 const PLOTS = {{}};
 const docAttrs = {{}};
 global.document = {{
@@ -368,6 +371,7 @@ console.log(JSON.stringify({{
   plots: PLOTS,
   doc_attrs: docAttrs,
   color_mode_val: els["color-mode"].value,
+  family_lines_checked: els["show-family-lines"].checked,
   preset_val: els["preset-filter"].value,
   exclude_models_val: els["exclude-models"].value,
   "preset-filter": Boolean(els["preset-filter"]),
@@ -961,6 +965,84 @@ console.log(JSON.stringify(samples.map(s => parseEffortVariant(s))));
 
         self.assertEqual(qwen_date["family"], "Qwen3.8 Max (0902)")
         self.assertFalse(qwen_date["isReasoning"])
+
+    def test_official_aa_colors_top_creators_timeline_and_family_lines_toggle(self):
+        from build_charts import render_html
+
+        if not shutil.which("node"):
+            self.skipTest("node not available")
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / "charts.html"
+            render_html(
+                {"synced_at": "x", "tier": "free", "intelligence_index_version": 5, "count": 0, "data": []},
+                out_path=out,
+            )
+            html = out.read_text(encoding="utf-8")
+        self.assertIn('id="show-family-lines"', html)
+        js = re.findall(r"<script>(.*?)</script>", html, re.S)[-1]
+        fn_code = js.split("function init()")[0]
+        script = f"""
+global.document = {{
+  documentElement: {{ setAttribute() {{}} }},
+  getElementById() {{ return {{ textContent: '{{"rows":[],"capabilities":[],"intelligence_index_version":5,"synced_at":""}}' }}; }},
+}};
+{fn_code}
+const labs = ["OpenAI","Anthropic","Google","Meta","Kimi","Alibaba","SpaceXAI","DeepSeek","Z AI"];
+const rows = [];
+for (const l of ["Zed1","Zed2","Zed3","Zed4"]) for (let i = 0; i < 20; i++) rows.push({{ creator: l }});
+for (const l of labs) rows.push({{ creator: l }});
+const top = selectTopCreators(rows, 9);
+const light = creatorColorMap(labs, {{ isLight: true }});
+const dark = creatorColorMap(labs, {{ isLight: false }});
+console.log(JSON.stringify({{ top, light: [...light], dark: [...dark] }}));
+"""
+        res = json.loads(subprocess.run(["node", "-e", script], capture_output=True, text=True, check=True).stdout)
+        self.assertEqual(res["top"], ["OpenAI", "Anthropic", "Google", "Meta", "Kimi", "Alibaba", "SpaceXAI", "DeepSeek", "Z AI"])
+        light, dark = dict(res["light"]), dict(res["dark"])
+        self.assertEqual(light["OpenAI"], "#111827")
+        self.assertEqual(dark["OpenAI"], "#f8fafc")
+        self.assertEqual(light["Google"], "#1ea84f")
+        self.assertEqual(dark["Google"], "#2eb356")
+        self.assertEqual(light["DeepSeek"], "#1243f8")
+        self.assertEqual(dark["DeepSeek"], "#4d6bfe")
+        for c, col in [("Anthropic", "#d97757"), ("Meta", "#0088ff"), ("Kimi", "#0066ff"),
+                       ("Alibaba", "#ff6a00"), ("SpaceXAI", "#7164e7"), ("Z AI", "#0b7aff")]:
+            self.assertEqual(light[c], col)
+            self.assertEqual(dark[c], col)
+
+        def mk(mid, name, creator, ii, cost):
+            m = self._make_model(mid, name, ii, cost)
+            m["model_creator"] = {"id": creator.lower(), "name": creator}
+            m["release_date"] = "2026-01-01"
+            return m
+
+        models = [
+            mk("k1", "Kimi K9 (Low)", "Kimi", 40.0, 0.5),
+            mk("k2", "Kimi K9 (High)", "Kimi", 50.0, 0.9),
+            mk("o1", "GPT-9 (Low)", "OpenAI", 42.0, 0.8),
+        ]
+        res = self._run_chart_js(models, theme="dark")
+        tl = res["plots"]["chart-timeline"]["traces"]
+        colors = {t["name"]: t["marker"]["color"] for t in tl if t.get("mode") == "markers"}
+        self.assertEqual(colors["Kimi"], "#0066ff")
+        self.assertEqual(colors["OpenAI"], "#f8fafc")
+
+        res_off = self._run_chart_js(models, color_mode="speed")
+        lines_off = [t for t in res_off["plots"]["chart-cost"]["traces"] if t.get("mode") == "lines" and t.get("showlegend") is False and t.get("name") != "__hover_family_line"]
+        self.assertEqual(len(lines_off), 0)
+        res_on = self._run_chart_js(models, color_mode="speed", show_family_lines=True)
+        traces = res_on["plots"]["chart-cost"]["traces"]
+        lines_on = [t for t in traces if t.get("mode") == "lines" and t.get("showlegend") is False and t.get("name") != "__hover_family_line"]
+        self.assertEqual(len(lines_on), 1)
+        self.assertEqual(lines_on[0]["line"]["color"], "#0066ff")
+        self.assertEqual(lines_on[0]["opacity"], 0.48)
+        self.assertEqual(lines_on[0]["x"], [0.5, 0.9])
+        models_tr = [t for t in traces if t.get("name") == "Models"][0]
+        self.assertIsInstance(models_tr["marker"]["colorscale"], list)
+        self.assertEqual(models_tr["marker"]["colorbar"]["title"], "tok/s")
+        self.assertLess(traces.index(lines_on[0]), traces.index(models_tr))
+        res_reset = self._run_chart_js(models, show_family_lines=True, trigger_reset=True)
+        self.assertFalse(res_reset["family_lines_checked"])
 
     def test_creator_color_mode_trajectories_and_reset(self):
         def mk(mid, name, creator, ii, cost_task):

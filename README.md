@@ -31,7 +31,9 @@ python3 build_charts.py
 - **Creator / Date / Min II / Search**: Filter models by creator, release date, minimum Intelligence Index (`All II`, `20+`, `35+`, `50+`), or live name/creator search highlight.
 - **X Scale / Include $0 models**: Toggle log vs. linear X-axis and `$0` model inclusion on cost charts.
 - **Wait metric**: Switch between `TTFAT (s)` and `Est. 500-tok (s)` (`TTFAT + 500 / output_tps`).
-- **Color mode**: Switch between `Speed (tok/s)` plasma scale and `Creator + Family Lines` (top-8 creators + reasoning-effort family trajectories).
+- **Color mode**: Switch between `Speed (tok/s)` plasma scale and `Creator + Family Lines` (up to 9 creators + reasoning-effort family trajectories). Creators use the official AA frontier company palette (OpenAI, Anthropic, Google, Meta, Kimi, Alibaba, SpaceXAI, DeepSeek, Z AI are always kept, never folded into `Other`); Timeline uses the same colors.
+- **Always show model lines**: Checkbox that draws reasoning-effort connector lines in `Speed` mode too, keeping plasma tok/s dot fills.
+- **Hover inspector bar**: Hover details render in a non-obscuring bar instead of covering the chart. Charts also show a refined dotted Pareto frontier line and a smooth Sweet Spot gradient.
 - **Hover Family Highlighting**: Hovering any model dot in Charts 1–3 highlights its model family, dims unrelated families, and connects its reasoning-effort levels in order.
 - **Presets & Exclusions**: Choose built-in presets (`Top Frontier Labs`, `Big 3 US Labs`, `Challenger Labs`, `Reasoning Frontier`, `Paid Frontier`) or open `Filter Providers / Models` to toggle providers, hide comma-separated model/creator substrings, quick-hide clicked dots, and save/delete custom presets in `localStorage`.
 - **Labels / Theme**: Choose `Auto (spaced)`, `All Pareto`, or `Off` labels, and `Dark` or `Light (AA)` theme.

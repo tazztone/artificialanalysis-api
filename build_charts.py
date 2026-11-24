@@ -203,6 +203,7 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
         <option value="off">Labels: Off</option>
       </select>
     </label>
+    <label><input id="show-family-lines" type="checkbox" /> Always show model lines</label>
     <label>Theme:
       <select id="theme-toggle">
         <option value="dark" selected>Dark</option>
@@ -426,29 +427,49 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
       return {{ family, tag, rank: EFFORT_RANKS[key], isReasoning: true }};
     }}
 
+    const AA_FRONTIER_COMPANIES = ["OpenAI", "Anthropic", "Google", "Meta", "Kimi", "Alibaba", "SpaceXAI", "DeepSeek", "Z AI"];
     const CREATOR_PALETTE_DARK = {{
-      OpenAI: "#10b981",
-      Anthropic: "#f97316",
-      Google: "#3b82f6",
-      DeepSeek: "#06b6d4",
-      Alibaba: "#a855f7",
-      SpaceXAI: "#ec4899",
-      "Z AI": "#eab308",
-      Meta: "#6366f1",
+      Anthropic: "#d97757",
+      OpenAI: "#f8fafc",
+      Google: "#2eb356",
+      Meta: "#0088ff",
+      Kimi: "#0066ff",
+      Alibaba: "#ff6a00",
+      SpaceXAI: "#7164e7",
+      DeepSeek: "#4d6bfe",
+      "Z AI": "#0b7aff",
+      Mistral: "#f59e0b",
       Other: "#94a3b8",
     }};
     const CREATOR_PALETTE_LIGHT = {{
-      OpenAI: "#059669",
-      Anthropic: "#ea580c",
-      Google: "#2563eb",
-      DeepSeek: "#0891b2",
-      Alibaba: "#9333ea",
-      SpaceXAI: "#db2777",
-      "Z AI": "#ca8a04",
-      Meta: "#4f46e5",
-      Other: "#64748b",
+      Anthropic: "#d97757",
+      OpenAI: "#111827",
+      Google: "#1ea84f",
+      Meta: "#0088ff",
+      Kimi: "#0066ff",
+      Alibaba: "#ff6a00",
+      SpaceXAI: "#7164e7",
+      DeepSeek: "#1243f8",
+      "Z AI": "#0b7aff",
+      Mistral: "#f59e0b",
+      Other: "#9ca3af",
     }};
     const FALLBACK_CREATOR_COLORS = ["#0ea5e9", "#f43f5e", "#14b8a6", "#8b5cf6", "#f59e0b", "#84cc16", "#e11d48", "#0284c7"];
+
+    function selectTopCreators(rows, maxCount = 9) {{
+      const counts = {{}};
+      for (const r of rows) counts[r.creator] = (counts[r.creator] || 0) + 1;
+      const picked = AA_FRONTIER_COMPANIES.filter(c => counts[c]).slice(0, maxCount);
+      const rest = Object.entries(counts)
+        .filter(([c]) => !picked.includes(c))
+        .sort((a, b) => (b[1] - a[1]) || a[0].localeCompare(b[0]))
+        .map(x => x[0]);
+      for (const c of rest) {{
+        if (picked.length >= maxCount) break;
+        picked.push(c);
+      }}
+      return picked;
+    }}
 
     function creatorColorMap(topCreators, tokens) {{
       const base = tokens.isLight ? CREATOR_PALETTE_LIGHT : CREATOR_PALETTE_DARK;
@@ -795,21 +816,10 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
         line: {{ color: paretoColor, width: 1.5, dash: "dot" }},
       }});
       const familyEndpoints = [];
-      if (colorMode === "creator") {{
-        const counts = {{}};
-        for (const r of candidateRows) counts[r.creator] = (counts[r.creator] || 0) + 1;
-        const topCreators = Object.entries(counts)
-          .sort((a, b) => (b[1] - a[1]) || a[0].localeCompare(b[0]))
-          .slice(0, 8)
-          .map(x => x[0]);
-        const colorMap = creatorColorMap(topCreators, tokens);
-        const byGroup = new Map();
-        for (const c of topCreators) byGroup.set(c, []);
-        for (const r of candidateRows) {{
-          const grp = byGroup.has(r.creator) ? r.creator : "Other";
-          if (!byGroup.has(grp)) byGroup.set(grp, []);
-          byGroup.get(grp).push(r);
-        }}
+      const showFamilyLines = Boolean(opts.showFamilyLines);
+      const topCreators = selectTopCreators(candidateRows, 9);
+      const familyColorMap = creatorColorMap(topCreators, tokens);
+      if (showFamilyLines || colorMode === "creator") {{
         const familyGroups = new Map();
         for (const r of candidateRows) {{
           const pv = parseEffortVariant(r.name);
@@ -829,12 +839,22 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
             name: `${{creator}} · ${{parseEffortVariant(items[0].row.name).family}}`,
             x: items.map(it => plotX(it.row)),
             y: items.map(it => it.row.intelligence_index),
-            line: {{ color: colorMap.get(grp), width: 1.5 }},
-            opacity: 0.55,
+            line: {{ color: familyColorMap.get(grp), width: 1.5 }},
+            opacity: colorMode === "creator" ? 0.55 : 0.48,
             showlegend: false,
             hoverinfo: "skip",
           }});
           familyEndpoints.push(items[items.length - 1].row);
+        }}
+      }}
+      if (colorMode === "creator") {{
+        const colorMap = familyColorMap;
+        const byGroup = new Map();
+        for (const c of topCreators) byGroup.set(c, []);
+        for (const r of candidateRows) {{
+          const grp = byGroup.has(r.creator) ? r.creator : "Other";
+          if (!byGroup.has(grp)) byGroup.set(grp, []);
+          byGroup.get(grp).push(r);
         }}
         for (const [grp, items] of byGroup.entries()) {{
           if (items.length === 0) continue;
@@ -1054,7 +1074,8 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
         .sort((a, b) => a.release_date.localeCompare(b.release_date) || (a.intelligence_index - b.intelligence_index) || a.name.localeCompare(b.name));
       const counts = {{}};
       for (const r of valid) counts[r.creator] = (counts[r.creator] || 0) + 1;
-      const topCreators = Object.entries(counts).sort((a, b) => b[1] - a[1]).slice(0, 7).map(x => x[0]);
+      const topCreators = selectTopCreators(valid, 9);
+      const colorMap = creatorColorMap(topCreators, tokens);
       const byGroup = {{}};
       for (const r of valid) {{
         const grp = topCreators.includes(r.creator) ? r.creator : "Other";
@@ -1074,7 +1095,7 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
           ttfat_s: r.ttfat_s, ttft_s: r.ttft_s,
         }})),
         hoverinfo: "none",
-        marker: {{ size: 9 }},
+        marker: {{ size: 9, color: colorMap.get(grp), line: {{ width: 1, color: tokens.markerStroke }} }},
       }}));
       const maxByDate = new Map();
       for (const r of valid) {{
@@ -1319,7 +1340,8 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
         document.getElementById("summary-meta").textContent =
           `II v${{PAYLOAD.intelligence_index_version}} · ${{chart1Plottable}} plotted (Chart 1) · ${{filtered.length}}/${{PAYLOAD.rows.length}} models · synced ${{PAYLOAD.synced_at}}`;
 
-        const tradeOpts = {{ search, labelMode, colorMode, tokens, onModelClick }};
+        const showFamilyLines = document.getElementById("show-family-lines").checked;
+        const tradeOpts = {{ search, labelMode, colorMode, tokens, onModelClick, showFamilyLines }};
         renderTradeoff("chart-cost", "note-cost", filtered, "cost_per_task", "Cost per Task (USD)", "Intelligence Index vs. Cost per Task vs. Output Speed", scale, includeZero, true, tradeOpts);
 
         const isEst500 = waitMetric === "est_500_tok_s";
@@ -1338,7 +1360,7 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
         renderLatencyAndCache(filtered, tokens);
       }};
 
-      for (const id of ["creator-filter", "date-filter", "scale-filter", "zero-filter", "color-mode", "label-mode", "wait-metric", "min-ii-filter", "theme-toggle"]) {{
+      for (const id of ["creator-filter", "date-filter", "scale-filter", "zero-filter", "color-mode", "label-mode", "wait-metric", "min-ii-filter", "theme-toggle", "show-family-lines"]) {{
         document.getElementById(id).addEventListener("change", redraw);
       }}
       if (presetSel && presetSel.addEventListener) {{
@@ -1406,6 +1428,7 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
         document.getElementById("wait-metric").value = "ttfat_s";
         document.getElementById("min-ii-filter").value = "0";
         document.getElementById("theme-toggle").value = "dark";
+        document.getElementById("show-family-lines").checked = false;
         if (presetSel) presetSel.value = "__NONE__";
         if (excludeInput) excludeInput.value = "";
         setExcludedProviders([]);
