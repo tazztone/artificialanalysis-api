@@ -289,7 +289,9 @@ class ChartTests(unittest.TestCase):
         search_filter="",
         wait_metric="ttfat_s",
         min_ii="0",
+        color_mode="speed",
         theme="dark",
+        trigger_reset=False,
     ):
         from build_charts import render_html
 
@@ -317,9 +319,9 @@ const DATA_TEXT = {json.dumps(data_json)};
 const els = {{}};
 function mkEl(id) {{
   return els[id] = els[id] || {{
-    id, value: "", checked: true, textContent: "", children: [],
+    id, value: "", checked: true, textContent: "", children: [], listeners: {{}},
     appendChild(c) {{ this.children.push(c); }},
-    addEventListener() {{}}
+    addEventListener(ev, fn) {{ (this.listeners[ev] = this.listeners[ev] || []).push(fn); }}
   }};
 }}
 els["aa-data"] = {{ textContent: DATA_TEXT }};
@@ -338,6 +340,8 @@ els["wait-metric"] = mkEl("wait-metric");
 els["wait-metric"].value = {json.dumps(wait_metric)};
 els["min-ii-filter"] = mkEl("min-ii-filter");
 els["min-ii-filter"].value = {json.dumps(min_ii)};
+els["color-mode"] = mkEl("color-mode");
+els["color-mode"].value = {json.dumps(color_mode)};
 els["theme-toggle"] = mkEl("theme-toggle");
 els["theme-toggle"].value = {json.dumps(theme)};
 const PLOTS = {{}};
@@ -351,9 +355,13 @@ global.Plotly = {{
   newPlot(id, traces, layout) {{ PLOTS[id] = {{ traces, layout }}; }},
 }};
 {js}
+if ({json.dumps(trigger_reset)} && els["reset-filters"].listeners.click) {{
+  for (const fn of els["reset-filters"].listeners.click) fn();
+}}
 console.log(JSON.stringify({{
   plots: PLOTS,
   doc_attrs: docAttrs,
+  color_mode_val: els["color-mode"].value,
   summary_meta: els["summary-meta"].textContent,
   notes: {{
     cost: els["note-cost"].textContent,
@@ -848,6 +856,115 @@ console.log(JSON.stringify({{ costTicks, timeTicks }}));
             layout = res["plots"][cid]["layout"]
             self.assertEqual(layout["plot_bgcolor"], "#ffffff")
             self.assertEqual(layout["font"]["color"], "#0f172a")
+
+    def test_parse_effort_variant_ranking_and_non_reasoning(self):
+        from build_charts import render_html
+
+        if not shutil.which("node"):
+            self.skipTest("node not available")
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / "charts.html"
+            render_html(
+                {
+                    "synced_at": "2026-11-24T15:00:00+00:00",
+                    "tier": "free",
+                    "intelligence_index_version": 5,
+                    "count": 0,
+                    "data": [],
+                },
+                out_path=out,
+            )
+            html = out.read_text(encoding="utf-8")
+        js = re.findall(r"<script>(.*?)</script>", html, re.S)[-1]
+        fn_code = js.split("function init()")[0]
+        script = f"""
+global.document = {{
+  documentElement: {{ setAttribute() {{}} }},
+  getElementById() {{ return {{ textContent: '{{"rows":[],"capabilities":[],"intelligence_index_version":5,"synced_at":""}}' }}; }},
+}};
+{fn_code}
+const samples = [
+  "Claude Fable 5.2 (Low)",
+  "Claude Fable 5.2 (Xhigh)",
+  "Claude Fable 5.2 (Max, Default Fallback)",
+  "GPT-6.1 Terra (Non-reasoning)",
+  "GPT-6 Luna (Reasoning)",
+  "Qwen3.8 Max (0902)"
+];
+console.log(JSON.stringify(samples.map(s => parseEffortVariant(s))));
+"""
+        proc = subprocess.run(["node", "-e", script], capture_output=True, text=True, check=True)
+        parsed = json.loads(proc.stdout)
+        low, xhigh, max_fb, non_r, r_tag, qwen_date = parsed
+        self.assertEqual(low["family"], "Claude Fable 5.2")
+        self.assertTrue(low["isReasoning"])
+        self.assertEqual(low["rank"], 1)
+        self.assertEqual(xhigh["rank"], 4)
+        self.assertEqual(max_fb["family"], "Claude Fable 5.2")
+        self.assertTrue(max_fb["isReasoning"])
+        self.assertEqual(max_fb["rank"], 5)
+        self.assertLess(low["rank"], xhigh["rank"])
+        self.assertLess(xhigh["rank"], max_fb["rank"])
+
+        self.assertEqual(non_r["family"], "GPT-6.1 Terra")
+        self.assertFalse(non_r["isReasoning"])
+
+        self.assertEqual(r_tag["family"], "GPT-6 Luna")
+        self.assertTrue(r_tag["isReasoning"])
+        self.assertEqual(r_tag["rank"], 3)
+
+        self.assertEqual(qwen_date["family"], "Qwen3.8 Max (0902)")
+        self.assertFalse(qwen_date["isReasoning"])
+
+    def test_creator_color_mode_trajectories_and_reset(self):
+        def mk(mid, name, creator, ii, cost_task):
+            m = self._make_model(mid, name, ii, cost_task)
+            m["model_creator"] = {"id": creator.lower(), "name": creator}
+            return m
+
+        models = [
+            mk("g-high", "GPT-6.1 Terra (High)", "OpenAI", 50.0, 0.4),
+            mk("g-low", "GPT-6.1 Terra (Low)", "OpenAI", 42.0, 0.8),
+            mk("g-max", "GPT-6.1 Terra (Max, Default Fallback)", "OpenAI", 54.0, 1.5),
+            mk("g-nonr", "GPT-6.1 Terra (Non-reasoning)", "OpenAI", 30.0, 0.2),
+            mk("a-1", "Claude Fable 5.2 (Medium)", "Anthropic", 48.0, 0.9),
+        ]
+        res = self._run_chart_js(models, color_mode="creator", theme="light", label_mode="auto")
+        cost_plot = res["plots"]["chart-cost"]
+        traces = cost_plot["traces"]
+
+        # Creator marker traces (legend-visible)
+        marker_traces = [
+            t for t in traces
+            if t.get("mode") == "markers" and t.get("showlegend", True) is not False
+        ]
+        marker_names = {t.get("name") for t in marker_traces}
+        self.assertIn("OpenAI", marker_names)
+        self.assertIn("Anthropic", marker_names)
+
+        # Reasoning effort trajectory line (showlegend: false, sorted by rank, excludes Non-reasoning)
+        traj_traces = [
+            t for t in traces
+            if t.get("mode") == "lines" and t.get("showlegend") is False
+        ]
+        self.assertEqual(len(traj_traces), 1)
+        # Rank order: Low (0.8, 42.0) -> High (0.4, 50.0) -> Max (1.5, 54.0); Non-reasoning (0.2, 30.0) excluded
+        self.assertEqual(traj_traces[0]["x"], [0.8, 0.4, 1.5])
+        self.assertEqual(traj_traces[0]["y"], [42.0, 50.0, 54.0])
+        self.assertEqual(traj_traces[0]["hoverinfo"], "skip")
+
+        # Pareto dotted frontier present
+        pareto = [t for t in traces if "Pareto" in t.get("name", "")][0]
+        self.assertEqual(pareto["line"]["dash"], "dot")
+        self.assertEqual(pareto["line"]["color"], "#111827")
+
+        # Margin top >= 96 in creator mode and timeline
+        self.assertGreaterEqual(cost_plot["layout"]["margin"]["t"], 96)
+        self.assertGreaterEqual(res["plots"]["chart-timeline"]["layout"]["margin"]["t"], 96)
+
+        # Reset filters resets #color-mode to "speed"
+        res_reset = self._run_chart_js(models, color_mode="creator", trigger_reset=True)
+        self.assertEqual(res_reset["color_mode_val"], "speed")
 
 
 if __name__ == "__main__":

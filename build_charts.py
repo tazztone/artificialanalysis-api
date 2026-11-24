@@ -182,6 +182,12 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
     </label>
     <label><input id="zero-filter" type="checkbox" checked /> Include $0 models (cost charts)</label>
     <label>
+      <select id="color-mode">
+        <option value="speed" selected>Color: Speed (tok/s)</option>
+        <option value="creator">Color: Creator + Family Lines</option>
+      </select>
+    </label>
+    <label>
       <select id="label-mode">
         <option value="auto" selected>Labels: Auto (spaced)</option>
         <option value="pareto">Labels: All Pareto</option>
@@ -316,6 +322,64 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
       return String(name ?? "").replace(/,\\s*Default Fallback(?=\\))/g, "");
     }}
 
+    const EFFORT_RE = /\\s*\\((Minimal|Low|Medium|High|Xhigh|Max|Reasoning|Non-reasoning)(?:,\\s*Default Fallback)?\\)\\s*$/i;
+    const EFFORT_RANKS = {{ minimal: 0, low: 1, medium: 2, high: 3, xhigh: 4, max: 5, reasoning: 3 }};
+
+    function parseEffortVariant(name) {{
+      const s = String(name ?? "").trim();
+      const m = s.match(EFFORT_RE);
+      if (!m) {{
+        return {{ family: s, tag: null, rank: -1, isReasoning: false }};
+      }}
+      const tag = m[1];
+      const key = tag.toLowerCase();
+      const family = s.slice(0, m.index).trim();
+      if (key === "non-reasoning") {{
+        return {{ family, tag, rank: -1, isReasoning: false }};
+      }}
+      return {{ family, tag, rank: EFFORT_RANKS[key], isReasoning: true }};
+    }}
+
+    const CREATOR_PALETTE_DARK = {{
+      OpenAI: "#10b981",
+      Anthropic: "#f97316",
+      Google: "#3b82f6",
+      DeepSeek: "#06b6d4",
+      Alibaba: "#a855f7",
+      SpaceXAI: "#ec4899",
+      "Z AI": "#eab308",
+      Meta: "#6366f1",
+      Other: "#94a3b8",
+    }};
+    const CREATOR_PALETTE_LIGHT = {{
+      OpenAI: "#059669",
+      Anthropic: "#ea580c",
+      Google: "#2563eb",
+      DeepSeek: "#0891b2",
+      Alibaba: "#9333ea",
+      SpaceXAI: "#db2777",
+      "Z AI": "#ca8a04",
+      Meta: "#4f46e5",
+      Other: "#64748b",
+    }};
+    const FALLBACK_CREATOR_COLORS = ["#0ea5e9", "#f43f5e", "#14b8a6", "#8b5cf6", "#f59e0b", "#84cc16", "#e11d48", "#0284c7"];
+
+    function creatorColorMap(topCreators, tokens) {{
+      const base = tokens.isLight ? CREATOR_PALETTE_LIGHT : CREATOR_PALETTE_DARK;
+      const map = new Map();
+      let fbIdx = 0;
+      for (const c of topCreators) {{
+        if (base[c]) {{
+          map.set(c, base[c]);
+        }} else {{
+          map.set(c, FALLBACK_CREATOR_COLORS[fbIdx % FALLBACK_CREATOR_COLORS.length]);
+          fbIdx += 1;
+        }}
+      }}
+      map.set("Other", base.Other);
+      return map;
+    }}
+
     function median(vals) {{
       if (!vals.length) return null;
       const s = [...vals].sort((a, b) => a - b);
@@ -415,6 +479,7 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
     function renderTradeoff(divId, noteId, rows, xKey, xLabel, title, scale, includeZero, isCostChart = true, opts = {{}}) {{
       const search = (opts.search || "").trim().toLowerCase();
       const labelMode = opts.labelMode || "auto";
+      const colorMode = opts.colorMode || "speed";
       const tokens = opts.tokens || themeTokens("dark");
       const customNote = opts.customNote || null;
       const matches = r => !search || r.name.toLowerCase().includes(search) || r.creator.toLowerCase().includes(search);
@@ -450,8 +515,69 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
         }}
       }}
 
-      const traces = [
-        {{
+      const traces = [];
+      const familyEndpoints = [];
+      if (colorMode === "creator") {{
+        const counts = {{}};
+        for (const r of candidateRows) counts[r.creator] = (counts[r.creator] || 0) + 1;
+        const topCreators = Object.entries(counts)
+          .sort((a, b) => (b[1] - a[1]) || a[0].localeCompare(b[0]))
+          .slice(0, 8)
+          .map(x => x[0]);
+        const colorMap = creatorColorMap(topCreators, tokens);
+        const byGroup = new Map();
+        for (const c of topCreators) byGroup.set(c, []);
+        for (const r of candidateRows) {{
+          const grp = byGroup.has(r.creator) ? r.creator : "Other";
+          if (!byGroup.has(grp)) byGroup.set(grp, []);
+          byGroup.get(grp).push(r);
+        }}
+        const familyGroups = new Map();
+        for (const r of candidateRows) {{
+          const pv = parseEffortVariant(r.name);
+          if (!pv.isReasoning) continue;
+          const fKey = JSON.stringify([r.creator, pv.family]);
+          if (!familyGroups.has(fKey)) familyGroups.set(fKey, []);
+          familyGroups.get(fKey).push({{ row: r, rank: pv.rank }});
+        }}
+        for (const items of familyGroups.values()) {{
+          if (items.length < 2) continue;
+          items.sort((a, b) => (a.rank - b.rank) || ((plotX(a.row) ?? 0) - (plotX(b.row) ?? 0)) || a.row.name.localeCompare(b.row.name));
+          const creator = items[0].row.creator;
+          const grp = topCreators.includes(creator) ? creator : "Other";
+          traces.push({{
+            type: "scatter",
+            mode: "lines",
+            name: `${{creator}} · ${{parseEffortVariant(items[0].row.name).family}}`,
+            x: items.map(it => plotX(it.row)),
+            y: items.map(it => it.row.intelligence_index),
+            line: {{ color: colorMap.get(grp), width: 1.5 }},
+            opacity: 0.55,
+            showlegend: false,
+            hoverinfo: "skip",
+          }});
+          familyEndpoints.push(items[items.length - 1].row);
+        }}
+        for (const [grp, items] of byGroup.entries()) {{
+          if (items.length === 0) continue;
+          traces.push({{
+            type: "scatter",
+            mode: "markers",
+            name: grp,
+            x: items.map(plotX),
+            y: items.map(r => r.intelligence_index),
+            text: items.map(hoverText),
+            hovertemplate: "%{{text}}<extra></extra>",
+            marker: {{
+              size: 10,
+              color: colorMap.get(grp),
+              opacity: pointOpacity(items),
+              line: {{ width: 1, color: tokens.markerStroke }},
+            }},
+          }});
+        }}
+      }} else {{
+        traces.push({{
           type: "scatter",
           mode: "markers",
           name: "Models",
@@ -468,45 +594,46 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
             colorbar: {{ title: "tok/s" }},
             line: {{ width: 1, color: tokens.markerStroke }},
           }},
-        }},
-      ];
-      if (noSpeedRows.length > 0) {{
-        traces.push({{
-          type: "scatter",
-          mode: "markers",
-          name: "No speed data",
-          x: noSpeedRows.map(r => r[xKey]),
-          y: noSpeedRows.map(r => r.intelligence_index),
-          text: noSpeedRows.map(hoverText),
-          hovertemplate: "%{{text}}<extra></extra>",
-          marker: {{
-            size: 10,
-            symbol: "circle-open",
-            color: tokens.noSpeed,
-            opacity: pointOpacity(noSpeedRows),
-            line: {{ width: 1.5, color: tokens.noSpeed }},
-          }},
         }});
-      }}
-      if (zeroRows.length > 0) {{
-        traces.push({{
-          type: "scatter",
-          mode: "markers",
-          name: scale === "log" ? "$0 Models (log floor)" : "$0 Models",
-          x: zeroRows.map(plotX),
-          y: zeroRows.map(r => r.intelligence_index),
-          text: zeroRows.map(hoverText),
-          hovertemplate: "%{{text}}<extra></extra>",
-          marker: {{
-            size: 11,
-            symbol: "diamond",
-            color: tokens.zeroMarker,
-            opacity: pointOpacity(zeroRows),
-            line: {{ width: 1, color: tokens.zeroStroke }},
-          }},
-        }});
+        if (noSpeedRows.length > 0) {{
+          traces.push({{
+            type: "scatter",
+            mode: "markers",
+            name: "No speed data",
+            x: noSpeedRows.map(r => r[xKey]),
+            y: noSpeedRows.map(r => r.intelligence_index),
+            text: noSpeedRows.map(hoverText),
+            hovertemplate: "%{{text}}<extra></extra>",
+            marker: {{
+              size: 10,
+              symbol: "circle-open",
+              color: tokens.noSpeed,
+              opacity: pointOpacity(noSpeedRows),
+              line: {{ width: 1.5, color: tokens.noSpeed }},
+            }},
+          }});
+        }}
+        if (zeroRows.length > 0) {{
+          traces.push({{
+            type: "scatter",
+            mode: "markers",
+            name: scale === "log" ? "$0 Models (log floor)" : "$0 Models",
+            x: zeroRows.map(plotX),
+            y: zeroRows.map(r => r.intelligence_index),
+            text: zeroRows.map(hoverText),
+            hovertemplate: "%{{text}}<extra></extra>",
+            marker: {{
+              size: 11,
+              symbol: "diamond",
+              color: tokens.zeroMarker,
+              opacity: pointOpacity(zeroRows),
+              line: {{ width: 1, color: tokens.zeroStroke }},
+            }},
+          }});
+        }}
       }}
       const isParetoLabeled = labelMode === "pareto";
+      const paretoColor = colorMode === "creator" ? (tokens.isLight ? "#111827" : "#f97316") : tokens.paretoLine;
       traces.push({{
         type: "scatter",
         mode: isParetoLabeled ? "lines+markers+text" : "lines+markers",
@@ -518,8 +645,8 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
         textfont: isParetoLabeled ? {{ size: 10, color: tokens.paretoLabel }} : undefined,
         hovertext: frontier.map(r => `<b>Pareto:</b> ${{escHtml(r.name)}}`),
         hovertemplate: "%{{hovertext}}<extra></extra>",
-        line: {{ color: tokens.paretoLine, width: 2, dash: "dash" }},
-        marker: {{ size: 7, color: tokens.paretoLine }},
+        line: {{ color: paretoColor, width: 2, dash: colorMode === "creator" ? "dot" : "dash" }},
+        marker: {{ size: 7, color: paretoColor }},
       }});
       if (labelMode === "auto") {{
         const autoCandidates = [];
@@ -533,6 +660,12 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
         const frontierTopDown = [...frontier].sort((a, b) => b.intelligence_index - a.intelligence_index);
         for (const r of frontierTopDown) {{
           if (!seenIds.has(r.id)) {{ seenIds.add(r.id); autoCandidates.push(r); }}
+        }}
+        if (familyEndpoints.length > 0) {{
+          const endpointsTopDown = [...familyEndpoints].sort((a, b) => b.intelligence_index - a.intelligence_index);
+          for (const r of endpointsTopDown) {{
+            if (!seenIds.has(r.id)) {{ seenIds.add(r.id); autoCandidates.push(r); }}
+          }}
         }}
         const placed = placeLabels(autoCandidates, xKey, "intelligence_index", scale, bounds);
         if (placed.length > 0) {{
@@ -611,8 +744,12 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
           }});
         }}
       }}
+      const layoutBase = baseLayout(tokens);
+      if (colorMode === "creator") {{
+        layoutBase.margin = {{ ...layoutBase.margin, t: 96 }};
+      }}
       Plotly.newPlot(divId, traces, {{
-        ...baseLayout(tokens),
+        ...layoutBase,
         title: titleObj(title),
         xaxis: xaxisCfg,
         yaxis: {{ title: "Intelligence Index", gridcolor: tokens.grid }},
@@ -695,8 +832,10 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
         y: frontier.map(r => r.intelligence_index),
         line: {{ shape: "hv", color: tokens.paretoLine, width: 2 }},
       }});
+      const timelineLayout = baseLayout(tokens);
+      timelineLayout.margin = {{ ...timelineLayout.margin, t: 96 }};
       Plotly.newPlot("chart-timeline", traces, {{
-        ...baseLayout(tokens),
+        ...timelineLayout,
         title: titleObj("Intelligence Frontier Over Time"),
         xaxis: {{ title: "Release Date", gridcolor: tokens.grid }},
         yaxis: {{ title: "Intelligence Index", gridcolor: tokens.grid }},
@@ -778,6 +917,7 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
         const scale = document.getElementById("scale-filter").value;
         const includeZero = document.getElementById("zero-filter").checked;
         const labelMode = document.getElementById("label-mode").value;
+        const colorMode = document.getElementById("color-mode").value || "speed";
         const search = document.getElementById("search-filter").value;
         const waitMetric = document.getElementById("wait-metric").value;
         const minII = Number(document.getElementById("min-ii-filter").value) || 0;
@@ -807,7 +947,7 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
         document.getElementById("summary-meta").textContent =
           `II v${{PAYLOAD.intelligence_index_version}} · ${{chart1Plottable}} plotted (Chart 1) · ${{filtered.length}}/${{PAYLOAD.rows.length}} models · synced ${{PAYLOAD.synced_at}}`;
 
-        const tradeOpts = {{ search, labelMode, tokens }};
+        const tradeOpts = {{ search, labelMode, colorMode, tokens }};
         renderTradeoff("chart-cost", "note-cost", filtered, "cost_per_task", "Cost per Task (USD)", "Intelligence Index vs. Cost per Task vs. Output Speed", scale, includeZero, true, tradeOpts);
 
         const isEst500 = waitMetric === "est_500_tok_s";
@@ -826,7 +966,7 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
         renderLatencyAndCache(filtered, tokens);
       }};
 
-      for (const id of ["creator-filter", "date-filter", "scale-filter", "zero-filter", "label-mode", "wait-metric", "min-ii-filter", "theme-toggle"]) {{
+      for (const id of ["creator-filter", "date-filter", "scale-filter", "zero-filter", "color-mode", "label-mode", "wait-metric", "min-ii-filter", "theme-toggle"]) {{
         document.getElementById(id).addEventListener("change", redraw);
       }}
       document.getElementById("search-filter").addEventListener("input", redraw);
@@ -835,6 +975,7 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
         document.getElementById("date-filter").value = "";
         document.getElementById("scale-filter").value = "log";
         document.getElementById("zero-filter").checked = true;
+        document.getElementById("color-mode").value = "speed";
         document.getElementById("label-mode").value = "auto";
         document.getElementById("search-filter").value = "";
         document.getElementById("wait-metric").value = "ttfat_s";

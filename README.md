@@ -26,6 +26,14 @@ python3 build_charts.py
 
 3. Open `dist/charts.html` in a browser.
 
+## Dashboard Controls
+
+- **Creator / Date / Min II / Search**: Filter models by creator, release date, minimum Intelligence Index (`All II`, `20+`, `35+`, `50+`), or live name/creator search highlight.
+- **X Scale / Include $0 models**: Toggle log vs. linear X-axis and `$0` model inclusion on cost charts.
+- **Wait metric**: Switch between `TTFAT (s)` and `Est. 500-tok (s)` (`TTFAT + 500 / output_tps`).
+- **Color mode**: Switch between `Speed (tok/s)` plasma scale and `Creator + Family Lines` (top-8 creators + reasoning-effort family trajectories).
+- **Labels / Theme**: Choose `Auto (spaced)`, `All Pareto`, or `Off` labels, and `Dark` or `Light (AA)` theme.
+
 ## Tests
 
 Offline test suite (uses synthetic fixtures, zero API quota):
