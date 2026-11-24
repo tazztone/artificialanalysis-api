@@ -139,19 +139,20 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
   <title>Artificial Analysis Free-Tier Charts (II v{title_ver})</title>
   <script src="{PLOTLY_CDN}"></script>
   <style>
-    :root {{ color-scheme: dark; --bg:#0f172a; --card:#1e293b; --text:#e2e8f0; --muted:#94a3b8; --border:#334155; --accent:#38bdf8; --controls-bg:rgba(15,23,42,0.98); --btn-bg:#334155; --btn-text:#e2e8f0; }}
-    :root[data-theme="light"] {{ color-scheme: light; --bg:#f8fafc; --card:#ffffff; --text:#0f172a; --muted:#475569; --border:#cbd5e1; --accent:#0284c7; --controls-bg:rgba(248,250,252,0.98); --btn-bg:#e2e8f0; --btn-text:#0f172a; }}
+    :root {{ color-scheme: dark; --bg:#0f172a; --card:#1e293b; --text:#e2e8f0; --muted:#94a3b8; --border:#334155; --accent:#38bdf8; --controls-bg:rgba(15,23,42,0.98); --inspector-bg:rgba(15,23,42,0.48); --btn-bg:#334155; --btn-text:#e2e8f0; }}
+    :root[data-theme="light"] {{ color-scheme: light; --bg:#f8fafc; --card:#ffffff; --text:#0f172a; --muted:#475569; --border:#cbd5e1; --accent:#0284c7; --controls-bg:rgba(248,250,252,0.98); --inspector-bg:#f1f5f9; --btn-bg:#e2e8f0; --btn-text:#0f172a; }}
     * {{ box-sizing: border-box; }}
     body {{ margin:0; font-family: system-ui, -apple-system, sans-serif; background:var(--bg); color:var(--text); }}
-    header {{ padding:14px 24px; border-bottom:1px solid var(--border); display:flex; flex-wrap:wrap; gap:12px; align-items:center; justify-content:space-between; }}
+    header {{ padding:10px 24px; border-bottom:1px solid var(--border); display:flex; flex-wrap:wrap; gap:10px; align-items:center; justify-content:space-between; }}
     .header-actions {{ display:flex; flex-wrap:wrap; gap:10px; align-items:center; font-size:0.84rem; }}
     .model-badge {{ background:var(--card); border:1px solid var(--border); border-radius:999px; padding:4px 10px; font-size:0.8rem; color:var(--text); font-weight:500; }}
     h1 {{ margin:0; font-size:1.15rem; }}
     .meta {{ font-size:0.85rem; color:var(--muted); }}
-    .jump-nav {{ position:sticky; top:0; z-index:10; background:var(--controls-bg); padding:8px 24px; border-bottom:1px solid var(--border); display:flex; flex-wrap:wrap; gap:8px; align-items:center; font-size:0.8rem; }}
-    .jump-nav a {{ color:var(--muted); text-decoration:none; padding:3px 9px; border-radius:999px; border:1px solid transparent; transition:color 0.15s, border-color 0.15s; }}
+    .jump-nav {{ position:sticky; top:0; z-index:10; background:var(--controls-bg); padding:5px 24px; border-bottom:1px solid var(--border); display:flex; flex-wrap:wrap; gap:8px; align-items:center; font-size:0.8rem; }}
+    .jump-nav a {{ color:var(--muted); text-decoration:none; padding:3px 9px; border-radius:999px; border:1px solid transparent; transition:color 0.15s, border-color 0.15s, background 0.15s; }}
     .jump-nav a:hover {{ color:var(--text); border-color:var(--border); }}
-    .controls {{ background:var(--controls-bg); padding:10px 24px; border-bottom:1px solid var(--border); display:flex; flex-wrap:wrap; gap:12px 18px; align-items:center; font-size:0.84rem; }}
+    .jump-nav a.is-active {{ color:var(--text); border-color:var(--accent); background:rgba(56,189,248,0.10); }}
+    .controls {{ background:var(--controls-bg); padding:8px 24px; border-bottom:1px solid var(--border); display:flex; flex-wrap:wrap; gap:8px 16px; align-items:center; font-size:0.84rem; }}
     .controls[hidden] {{ display:none; }}
     .control-group {{ display:flex; flex-wrap:wrap; gap:10px 12px; align-items:center; }}
     .group-label {{ font-size:0.72rem; text-transform:uppercase; letter-spacing:0.05em; color:var(--muted); font-weight:600; }}
@@ -174,9 +175,10 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
     .card {{ background:var(--card); border:1px solid var(--border); border-radius:10px; padding:14px; scroll-margin-top:46px; }}
     .card-note {{ font-size:0.8rem; color:var(--muted); margin:4px 0 8px; }}
     .chart {{ width:100%; height:480px; }}
-    .hover-inspector {{ min-height:68px; box-sizing:border-box; padding:6px 10px; margin:0 0 6px; font-size:0.78rem; line-height:1.35; color:var(--muted); border:1px dashed var(--border); border-radius:6px; overflow:hidden; }}
-    .hover-inspector.is-pinned {{ border-style:solid; border-color:var(--accent); color:var(--text); }}
-    .inspector-actions {{ display:flex; flex-wrap:wrap; gap:6px; margin-top:6px; }}
+    .hover-inspector {{ display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:6px 12px; min-height:44px; box-sizing:border-box; padding:6px 12px; margin:0 0 8px; font-size:0.78rem; line-height:1.35; color:var(--muted); background:var(--inspector-bg); border:1px solid var(--border); border-radius:8px; overflow:hidden; }}
+    .hover-inspector.is-pinned {{ border-color:var(--accent); color:var(--text); }}
+    .inspector-text {{ flex:1 1 320px; min-width:0; }}
+    .inspector-actions {{ display:flex; flex-wrap:wrap; gap:6px; margin-top:0; align-items:center; }}
     .inspector-btn {{ background:var(--btn-bg); color:var(--btn-text); border:1px solid var(--border); border-radius:5px; padding:2px 8px; cursor:pointer; font-size:0.75rem; }}
     .inspector-btn:hover {{ border-color:var(--accent); }}
     .hover-inspector b {{ color:var(--text, inherit); }}
@@ -243,7 +245,19 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
       <label>Search:
         <input id="search-filter" type="search" placeholder="Model or creator... (/)" />
       </label>
-      <label><input id="zero-filter" type="checkbox" checked /> Include $0 models (cost charts)</label>
+      <label title="Include $0 models (cost charts)"><input id="zero-filter" type="checkbox" checked /> Include $0</label>
+      <label>Preset:
+        <select id="preset-filter">
+          <option value="__NONE__" selected>None</option>
+          <option value="top_labs">Top Frontier Labs</option>
+          <option value="big3">Big 3 US Labs</option>
+          <option value="challengers">Challenger Labs (Excl. Big 3)</option>
+          <option value="reasoning_only">Reasoning Frontier (Excl. Non-reasoning/Low/Minimal)</option>
+          <option value="paid_frontier">Paid Frontier (Excl. $0 &amp; Non-reasoning)</option>
+        </select>
+      </label>
+      <button id="toggle-exclusions" type="button" class="btn-sm">Filter Providers / Models</button>
+      <button id="reset-filters" type="button" class="btn-sm">Reset</button>
     </div>
     <div class="control-group">
       <span class="group-label">Display</span>
@@ -272,22 +286,7 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
           <option value="off">Labels: Off</option>
         </select>
       </label>
-      <label><input id="show-family-lines" type="checkbox" /> Always show model lines</label>
-    </div>
-    <div class="control-group">
-      <span class="group-label">Presets</span>
-      <label>Preset:
-        <select id="preset-filter">
-          <option value="__NONE__" selected>Preset: None</option>
-          <option value="top_labs">Top Frontier Labs</option>
-          <option value="big3">Big 3 US Labs</option>
-          <option value="challengers">Challenger Labs (Excl. Big 3)</option>
-          <option value="reasoning_only">Reasoning Frontier (Excl. Non-reasoning/Low/Minimal)</option>
-          <option value="paid_frontier">Paid Frontier (Excl. $0 &amp; Non-reasoning)</option>
-        </select>
-      </label>
-      <button id="toggle-exclusions" type="button" class="btn-sm">Filter Providers / Models</button>
-      <button id="reset-filters" type="button" class="btn-sm">Reset</button>
+      <label title="Always show reasoning-effort model lines"><input id="show-family-lines" type="checkbox" /> Model lines</label>
     </div>
   </section>
   <section id="active-filters-bar" class="active-filters-bar" hidden></section>
@@ -480,10 +479,10 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
         el.className = isPinned ? "hover-inspector is-pinned" : "hover-inspector";
       }}
       if (!activeDatum) {{
-        el.innerHTML = "Hover a point for details.";
+        el.innerHTML = '<div class="inspector-text">Hover a point for details. <span style="opacity:0.7">· Click any dot to pin &amp; filter</span></div>';
         return;
       }}
-      el.innerHTML = formatInspectorData(activeDatum, isPinned);
+      el.innerHTML = `<div class="inspector-text">${{formatInspectorData(activeDatum, isPinned)}}</div>`;
       const handlers = pinHandlers || (isPinned ? el.__aaPinHandlers : null);
       if (isPinned && handlers && typeof document.createElement === "function" && typeof el.appendChild === "function") {{
         el.__aaPinHandlers = handlers;
@@ -2136,10 +2135,10 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
           ).length;
           const summaryEl = document.getElementById("summary-meta");
           summaryEl.textContent =
-            `II v${{PAYLOAD.intelligence_index_version}} · ${{chart1Plottable}} plotted (Chart 1) · ${{filtered.length}}/${{PAYLOAD.rows.length}} models · synced ${{formatSyncTime(PAYLOAD.synced_at)}}`;
+            `II v${{PAYLOAD.intelligence_index_version}} · ${{chart1Plottable}} plotted (Chart 1) · synced ${{formatSyncTime(PAYLOAD.synced_at)}}`;
           summaryEl.title = String(PAYLOAD.synced_at || "");
           if (modelCountBadge) {{
-            modelCountBadge.textContent = `${{chart1Plottable}} plotted · ${{filtered.length}}/${{PAYLOAD.rows.length}} models`;
+            modelCountBadge.textContent = `${{filtered.length}}/${{PAYLOAD.rows.length}} models`;
           }}
           if (deletePresetBtn) {{
             deletePresetBtn.disabled = !(preset && preset.startsWith("custom:"));
@@ -2340,6 +2339,25 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
         if (lastClickedEl) lastClickedEl.textContent = "";
         redraw();
       }});
+      if (typeof IntersectionObserver === "function" && typeof document.querySelectorAll === "function") {{
+        const navLinks = [...document.querySelectorAll(".jump-nav a[href^='#']")];
+        const linkById = new Map(navLinks.map(a => [a.getAttribute("href").slice(1), a]));
+        const observer = new IntersectionObserver(entries => {{
+          for (const entry of entries) {{
+            if (!entry.isIntersecting) continue;
+            const activeId = entry.target && entry.target.id;
+            for (const [id, link] of linkById.entries()) {{
+              const on = id === activeId;
+              if (link.classList) link.classList.toggle("is-active", on);
+              if (link.setAttribute) link.setAttribute("aria-current", on ? "true" : "false");
+            }}
+          }}
+        }}, {{ rootMargin: "-20% 0px -65% 0px" }});
+        for (const id of linkById.keys()) {{
+          const sec = document.getElementById(id);
+          if (sec) observer.observe(sec);
+        }}
+      }}
       redraw();
     }}
     init();
