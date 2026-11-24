@@ -287,6 +287,7 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
         </select>
       </label>
       <label title="Always show reasoning-effort model lines"><input id="show-family-lines" type="checkbox" /> Model lines</label>
+      <label title="Dim non-Pareto models and focus frontier"><input id="pareto-only" type="checkbox" /> Pareto only</label>
     </div>
   </section>
   <section id="active-filters-bar" class="active-filters-bar" hidden></section>
@@ -858,6 +859,46 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
       }} catch (_e) {{}}
     }}
 
+    function serializeFilterState(st = {{}}) {{
+      const pairs = [];
+      const add = (k, v) => pairs.push(`${{encodeURIComponent(k)}}=${{encodeURIComponent(String(v))}}`);
+      if (st.creator && st.creator !== "__ALL__") add("creator", st.creator);
+      if (st.minDate) add("minDate", st.minDate);
+      if (Number(st.minII) > 0) add("minII", Number(st.minII));
+      if (st.search && String(st.search).trim()) add("search", String(st.search).trim());
+      if (st.scale && st.scale !== "log") add("scale", st.scale);
+      if (st.zero === false) add("zero", "0");
+      if (st.wait && st.wait !== "ttfat_s") add("wait", st.wait);
+      if (st.color && st.color !== "speed") add("color", st.color);
+      if (st.labels && st.labels !== "auto") add("labels", st.labels);
+      if (st.lines === true) add("lines", "1");
+      if (st.pareto === true) add("pareto", "1");
+      if (st.preset && st.preset !== "__NONE__") add("preset", st.preset);
+      if (st.exclude && String(st.exclude).trim()) add("exclude", String(st.exclude).trim());
+      if (Array.isArray(st.exclProv) && st.exclProv.length > 0) add("exclProv", st.exclProv.join(","));
+      return pairs.length ? `#${{pairs.join("&")}}` : "";
+    }}
+
+    function parseFilterStateHash(hashStr) {{
+      const raw = String(hashStr || "").replace(/^#/, "").trim();
+      const out = {{}};
+      if (!raw) return out;
+      for (const part of raw.split("&")) {{
+        if (!part) continue;
+        const eq = part.indexOf("=");
+        const k = decodeURIComponent((eq >= 0 ? part.slice(0, eq) : part).replace(/\\+/g, " "));
+        const v = eq >= 0 ? decodeURIComponent(part.slice(eq + 1).replace(/\\+/g, " ")) : "";
+        if (k === "zero" || k === "lines" || k === "pareto") {{
+          out[k] = v === "1" || v === "true";
+        }} else if (k === "exclProv") {{
+          out[k] = v ? v.split(",").filter(Boolean) : [];
+        }} else {{
+          out[k] = v;
+        }}
+      }}
+      return out;
+    }}
+
     function removeExcludeTerm(rawVal, termToRemove) {{
       const target = String(termToRemove || "").toLowerCase();
       let removed = false;
@@ -1192,16 +1233,20 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
       const search = (opts.search || "").trim().toLowerCase();
       const labelMode = opts.labelMode || "auto";
       const colorMode = opts.colorMode || "speed";
+      const paretoOnly = Boolean(opts.paretoOnly);
       const tokens = opts.tokens || themeTokens("dark");
       const customNote = opts.customNote || null;
       const matches = r => !search || (r._nameLc ?? r.name.toLowerCase()).includes(search) || (r._creatorLc ?? r.creator.toLowerCase()).includes(search);
-      const pointOpacity = list => search ? list.map(r => matches(r) ? 0.95 : 0.16) : 0.86;
 
       const withMetrics = rows.filter(r => r[xKey] !== null && r[xKey] !== undefined && r.intelligence_index !== null && r[xKey] >= 0);
       const posRows = withMetrics.filter(r => r[xKey] > 0);
       const zeroRows = isCostChart && includeZero ? withMetrics.filter(r => r[xKey] === 0) : [];
       const candidateRows = isCostChart ? (includeZero ? withMetrics : posRows) : (scale === "log" ? posRows : withMetrics);
       const frontier = paretoFrontier(candidateRows, xKey, "intelligence_index");
+      const frontierIdSet = new Set(frontier.map(r => r.id));
+      const pointOpacity = list => paretoOnly
+        ? list.map(r => (frontierIdSet.has(r.id) && matches(r)) ? 1.0 : 0.10)
+        : (search ? list.map(r => matches(r) ? 0.95 : 0.16) : 0.86);
       const logFloor = posRows.length > 0 ? Math.min(...posRows.map(r => r[xKey])) * 0.35 : 0.0001;
       const plotX = r => (scale === "log" && r[xKey] === 0) ? logFloor : r[xKey];
       const mainRows = isCostChart ? posRows : candidateRows;
@@ -1312,7 +1357,7 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
             x: xs,
             y: ys,
             line: {{ color: familyColorMap.get(grp), width: 1.5 }},
-            opacity: colorMode === "creator" ? 0.55 : 0.48,
+            opacity: paretoOnly ? 0.14 : (colorMode === "creator" ? 0.55 : 0.48),
             showlegend: false,
             hoverinfo: "skip",
           }});
@@ -2207,7 +2252,19 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
         }}
 
         const showFamilyLines = document.getElementById("show-family-lines").checked;
-        const tradeOpts = {{ search, labelMode, colorMode, tokens, onModelClick, showFamilyLines }};
+        const paretoEl = document.getElementById("pareto-only");
+        const paretoOnly = Boolean(paretoEl && paretoEl.type === "checkbox" && paretoEl.checked);
+        const tradeOpts = {{ search, labelMode, colorMode, tokens, onModelClick, showFamilyLines, paretoOnly }};
+        if (typeof history !== "undefined" && typeof history.replaceState === "function" && typeof location !== "undefined") {{
+          const nextHash = serializeFilterState({{
+            creator, minDate, minII, search, scale, zero: includeZero, wait: waitMetric,
+            color: colorMode, labels: labelMode, lines: showFamilyLines, pareto: paretoOnly,
+            preset, exclude: excludeTerms, exclProv: [...excludedProviders],
+          }});
+          if (nextHash !== location.hash) {{
+            history.replaceState(null, "", nextHash || `${{location.pathname}}${{location.search}}`);
+          }}
+        }}
         if (scope === "all" || scope === "cost" || scope === "tradeoff" || scope === "search") {{
           renderTradeoff("chart-cost", "note-cost", filtered, "cost_per_task", "Cost per Task (USD)", "Intelligence Index vs. Cost per Task vs. Output Speed", scale, includeZero, true, tradeOpts);
           renderTradeoff("chart-blended", "note-blended", filtered, "blended_price_3_to_1", "Blended 3:1 Price ($ / 1M tokens)", "Intelligence Index vs. Blended 3:1 Price vs. Output Speed", scale, includeZero, true, tradeOpts);
@@ -2244,12 +2301,16 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
         "label-mode": "tradeoff",
         "color-mode": "tradeoff",
         "show-family-lines": "tradeoff",
+        "pareto-only": "tradeoff",
       }};
-      for (const id of ["creator-filter", "date-filter", "scale-filter", "zero-filter", "color-mode", "label-mode", "wait-metric", "min-ii-filter", "theme-toggle", "show-family-lines"]) {{
-        document.getElementById(id).addEventListener("change", () => {{
-          if (id === "theme-toggle" && themeSel) saveTheme(themeSel.value || "dark");
-          redraw(scopeByControl[id] || "all");
-        }});
+      for (const id of ["creator-filter", "date-filter", "scale-filter", "zero-filter", "color-mode", "label-mode", "wait-metric", "min-ii-filter", "theme-toggle", "show-family-lines", "pareto-only"]) {{
+        const ctrlEl = document.getElementById(id);
+        if (ctrlEl && ctrlEl.addEventListener) {{
+          ctrlEl.addEventListener("change", () => {{
+            if (id === "theme-toggle" && themeSel) saveTheme(themeSel.value || "dark");
+            redraw(scopeByControl[id] || "all");
+          }});
+        }}
       }}
       if (presetSel && presetSel.addEventListener) {{
         presetSel.addEventListener("change", () => {{
@@ -2346,6 +2407,8 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
         document.getElementById("theme-toggle").value = "dark";
         saveTheme("dark");
         document.getElementById("show-family-lines").checked = false;
+        const pResetEl = document.getElementById("pareto-only");
+        if (pResetEl) pResetEl.checked = false;
         if (presetSel) presetSel.value = "__NONE__";
         activeCustomPreset = null;
         if (excludeInput) excludeInput.value = "";
@@ -2379,6 +2442,24 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
           const sec = document.getElementById(id);
           if (sec) observer.observe(sec);
         }}
+      }}
+      if (typeof location !== "undefined" && location.hash) {{
+        const hs = parseFilterStateHash(location.hash);
+        if (hs.creator && creators.includes(hs.creator)) creatorSel.value = hs.creator;
+        if (hs.minDate) document.getElementById("date-filter").value = hs.minDate;
+        if (hs.minII) document.getElementById("min-ii-filter").value = hs.minII;
+        if (hs.search) document.getElementById("search-filter").value = hs.search;
+        if (hs.scale === "log" || hs.scale === "linear") document.getElementById("scale-filter").value = hs.scale;
+        if (typeof hs.zero === "boolean") document.getElementById("zero-filter").checked = hs.zero;
+        if (hs.wait === "ttfat_s" || hs.wait === "est_500_tok_s") document.getElementById("wait-metric").value = hs.wait;
+        if (hs.color === "speed" || hs.color === "creator") document.getElementById("color-mode").value = hs.color;
+        if (hs.labels === "auto" || hs.labels === "pareto" || hs.labels === "off") document.getElementById("label-mode").value = hs.labels;
+        if (typeof hs.lines === "boolean") document.getElementById("show-family-lines").checked = hs.lines;
+        const pInitEl = document.getElementById("pareto-only");
+        if (pInitEl && typeof hs.pareto === "boolean") pInitEl.checked = hs.pareto;
+        if (hs.preset && presetSel) presetSel.value = hs.preset;
+        if (hs.exclude && excludeInput) excludeInput.value = hs.exclude;
+        if (Array.isArray(hs.exclProv) && hs.exclProv.length > 0) setExcludedProviders(hs.exclProv);
       }}
       redraw();
     }}
