@@ -127,6 +127,28 @@ class SyncTests(unittest.TestCase):
         self.assertIn("429", str(ctx.exception))
         self.assertIn("3600", str(ctx.exception))
 
+    def test_sync_raises_when_has_more_exceeds_max_pages_and_preserves_cache(self):
+        from sync import sync_language_models
+
+        def infinite_fetch(api_key: str, page: int):
+            return (
+                {
+                    "tier": "free",
+                    "intelligence_index_version": 5,
+                    "pagination": {"page": page, "page_size": 1, "total_pages": 1, "has_more": True},
+                    "data": [{"id": f"m{page}", "name": f"Model {page}"}],
+                },
+                {},
+            )
+
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / "language_models.json"
+            original = '{"tier":"free","count":1,"data":[{"id":"old"}]}'
+            out.write_text(original, encoding="utf-8")
+            with self.assertRaises(RuntimeError):
+                sync_language_models("aa_key", out_path=out, fetch_fn=infinite_fetch)
+            self.assertEqual(out.read_text(encoding="utf-8"), original)
+
 
 class ChartTests(unittest.TestCase):
     def _sample_models(self):
@@ -561,6 +583,116 @@ console.log(JSON.stringify({{
             self.assertIn("Include $0 models (cost charts)", html)
             self.assertIn('id="chart-capabilities" class="chart" style="height:620px;"', html)
             self.assertIn('id="chart-latency-cache" class="chart" style="height:820px;"', html)
+
+    def test_tooltip_escaping_and_negative_fmt(self):
+        xss_model = {
+            "id": "xss-1",
+            "name": "<script>alert(1)</script> & Co",
+            "slug": "xss-1",
+            "release_date": "2026-09-01",
+            "model_creator": {"id": "c1", "name": "Bad<Creator>&\"'"},
+            "evaluations": {"artificial_analysis_intelligence_index": -0.5},
+            "artificial_analysis_intelligence_index_cost": {"total_cost": 1.0, "cost_per_task": {"total_cost": 0.1}},
+            "pricing": {"price_1m_input_tokens": 1.0, "price_1m_output_tokens": 2.0},
+            "performance_v3": {
+                "mean_output_tokens_per_second": -5.0,
+                "mean_time_to_first_token_seconds": 0.5,
+                "mean_time_to_first_answer_token_seconds": 1.0,
+            },
+        }
+        res = self._run_chart_js([xss_model], pareto_labels=False)
+        traces = res["plots"]["chart-cost"]["traces"]
+        main_trace = [t for t in traces if t.get("name") == "Models"][0]
+        tip = main_trace["text"][0]
+        self.assertNotIn("<script>", tip)
+        self.assertIn("&lt;script&gt;alert(1)&lt;/script&gt; &amp; Co", tip)
+        self.assertIn("Bad&lt;Creator&gt;&amp;&quot;&#39;", tip)
+        # fmt(-0.5) -> "-0.5000", fmt(-5.0) -> "-5.00"
+        self.assertIn("-0.5000", tip)
+        self.assertIn("-5.00 tok/s", tip)
+
+        pareto_trace = [t for t in traces if "Pareto" in t.get("name", "")][0]
+        self.assertNotIn("<script>", pareto_trace["hovertext"][0])
+        self.assertIn("&lt;script&gt;", pareto_trace["hovertext"][0])
+        self.assertNotIn("<script>", pareto_trace["text"][0])
+
+    def test_duplicate_categorical_y_labels_disambiguated(self):
+        m1 = {
+            "id": "id-1",
+            "name": "Shared Name",
+            "slug": "s1",
+            "release_date": "2026-09-01",
+            "model_creator": {"id": "c1", "name": "Alpha"},
+            "evaluations": {
+                "artificial_analysis_intelligence_index": 20.0,
+                "artificial_analysis_finance_and_accounting_index": 30.0,
+            },
+            "artificial_analysis_intelligence_index_cost": {"total_cost": 10.0, "cost_per_task": {"total_cost": 0.1}},
+            "pricing": {"price_1m_input_tokens": 1.0, "price_1m_output_tokens": 2.0, "price_1m_cache_hit_tokens": 0.5},
+            "performance_v3": {
+                "mean_output_tokens_per_second": 50.0,
+                "mean_time_to_first_token_seconds": 0.5,
+                "mean_time_to_first_answer_token_seconds": 2.0,
+            },
+        }
+        m2 = {
+            "id": "id-2",
+            "name": "Shared Name",
+            "slug": "s2",
+            "release_date": "2026-09-02",
+            "model_creator": {"id": "c2", "name": "Beta"},
+            "evaluations": {
+                "artificial_analysis_intelligence_index": 22.0,
+                "artificial_analysis_finance_and_accounting_index": 35.0,
+            },
+            "artificial_analysis_intelligence_index_cost": {"total_cost": 12.0, "cost_per_task": {"total_cost": 0.12}},
+            "pricing": {"price_1m_input_tokens": 1.0, "price_1m_output_tokens": 2.0, "price_1m_cache_hit_tokens": 0.4},
+            "performance_v3": {
+                "mean_output_tokens_per_second": 60.0,
+                "mean_time_to_first_token_seconds": 0.6,
+                "mean_time_to_first_answer_token_seconds": 2.5,
+            },
+        }
+        res = self._run_chart_js([m1, m2])
+        cap_y = res["plots"]["chart-capabilities"]["traces"][0]["y"]
+        self.assertEqual(len(cap_y), 2)
+        self.assertEqual(len(set(cap_y)), 2)
+        self.assertIn("Shared Name (Alpha)", cap_y)
+        self.assertIn("Shared Name (Beta)", cap_y)
+
+        lat_traces = res["plots"]["chart-latency-cache"]["traces"]
+        self.assertEqual(len(set(lat_traces[0]["y"])), 2)
+        self.assertEqual(len(set(lat_traces[2]["y"])), 2)
+
+    def test_build_charts_main_cli_paths(self):
+        import build_charts
+
+        with tempfile.TemporaryDirectory() as tmp:
+            old_cwd = os.getcwd()
+            try:
+                os.chdir(tmp)
+                with self.assertRaises(SystemExit):
+                    build_charts.main()
+
+                data_dir = Path(tmp) / "data"
+                data_dir.mkdir()
+                (data_dir / "language_models.json").write_text(
+                    json.dumps(
+                        {
+                            "synced_at": "2026-11-24T15:00:00+00:00",
+                            "tier": "free",
+                            "intelligence_index_version": 5,
+                            "count": 1,
+                            "data": self._sample_models()[:1],
+                        }
+                    ),
+                    encoding="utf-8",
+                )
+                rc = build_charts.main()
+                self.assertEqual(rc, 0)
+                self.assertTrue((Path(tmp) / "dist" / "charts.html").exists())
+            finally:
+                os.chdir(old_cwd)
 
 
 if __name__ == "__main__":

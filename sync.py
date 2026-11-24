@@ -70,15 +70,14 @@ def sync_language_models(
 ) -> dict:
     """Fetch all pages, deduplicate by model id, and write cache atomically."""
     models_by_id: dict[str, dict] = {}
-    last_headers: dict[str, str] = {}
     tier = "free"
     ii_version = None
     page = 1
     max_pages = 10
+    has_more = False
 
     while page <= max_pages:
-        payload, headers = fetch_fn(api_key, page)
-        last_headers = headers
+        payload, _headers = fetch_fn(api_key, page)
         tier = payload.get("tier", tier)
         ii_version = payload.get("intelligence_index_version", ii_version)
         for item in payload.get("data", []):
@@ -89,9 +88,13 @@ def sync_language_models(
         total_pages = pagination.get("total_pages")
         if isinstance(total_pages, int) and total_pages > 0:
             max_pages = total_pages + 5
-        if not pagination.get("has_more"):
+        has_more = bool(pagination.get("has_more"))
+        if not has_more:
             break
         page += 1
+
+    if has_more:
+        raise RuntimeError(f"Pagination exceeded max_pages={max_pages} with has_more still true.")
 
     models = list(models_by_id.values())
     record = {

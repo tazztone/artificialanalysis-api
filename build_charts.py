@@ -232,12 +232,35 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
       return out;
     }}
 
+    function escHtml(s) {{
+      return String(s ?? "")
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;")
+        .replace(/'/g, "&#39;");
+    }}
+
+    function uniqueLabelMap(rows) {{
+      const nameCounts = {{}};
+      for (const r of rows) nameCounts[r.name] = (nameCounts[r.name] || 0) + 1;
+      const baseLabels = rows.map(r => (nameCounts[r.name] > 1 ? `${{r.name}} (${{r.creator}})` : r.name));
+      const baseCounts = {{}};
+      for (const lbl of baseLabels) baseCounts[lbl] = (baseCounts[lbl] || 0) + 1;
+      const out = new Map();
+      rows.forEach((r, i) => {{
+        const lbl = baseCounts[baseLabels[i]] > 1 ? `${{baseLabels[i]}} [${{r.id}}]` : baseLabels[i];
+        out.set(r.id, lbl);
+      }});
+      return out;
+    }}
+
     function fmt(v, unit = "") {{
-      return v === null || v === undefined ? "n/a" : `${{Number(v).toFixed(v < 1 ? 4 : 2)}}${{unit}}`;
+      return v === null || v === undefined ? "n/a" : `${{Number(v).toFixed(Math.abs(v) < 1 ? 4 : 2)}}${{unit}}`;
     }}
 
     function hoverText(r) {{
-      return `<b>${{r.name}}</b> (${{r.creator}})<br>Released: ${{r.release_date || "n/a"}}<br>Intelligence: ${{fmt(r.intelligence_index)}}<br>Cost/Task: $${{fmt(r.cost_per_task)}}<br>Blended 3:1: $${{fmt(r.blended_price_3_to_1)}}/1M<br>Speed: ${{fmt(r.output_tps, " tok/s")}}<br>TTFAT: ${{fmt(r.ttfat_s, "s")}} (TTFT ${{fmt(r.ttft_s, "s")}})`;
+      return `<b>${{escHtml(r.name)}}</b> (${{escHtml(r.creator)}})<br>Released: ${{escHtml(r.release_date || "n/a")}}<br>Intelligence: ${{fmt(r.intelligence_index)}}<br>Cost/Task: $${{fmt(r.cost_per_task)}}<br>Blended 3:1: $${{fmt(r.blended_price_3_to_1)}}/1M<br>Speed: ${{fmt(r.output_tps, " tok/s")}}<br>TTFAT: ${{fmt(r.ttfat_s, "s")}} (TTFT ${{fmt(r.ttft_s, "s")}})`;
     }}
 
     function renderTradeoff(divId, noteId, rows, xKey, xLabel, title, scale, includeZero, isCostChart = true, opts = {{}}) {{
@@ -331,10 +354,10 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
         name: "Pareto Frontier",
         x: frontier.map(plotX),
         y: frontier.map(r => r.intelligence_index),
-        text: showParetoLabels ? frontier.map(r => r.name) : frontier.map(r => `<b>Pareto:</b> ${{r.name}}`),
+        text: showParetoLabels ? frontier.map(r => r.name) : frontier.map(r => `<b>Pareto:</b> ${{escHtml(r.name)}}`),
         textposition: showParetoLabels ? frontier.map((_, i) => (i % 2 === 0 ? "top center" : "bottom center")) : undefined,
         textfont: showParetoLabels ? {{ size: 10, color: "#fdba74" }} : undefined,
-        hovertext: frontier.map(r => `<b>Pareto:</b> ${{r.name}}`),
+        hovertext: frontier.map(r => `<b>Pareto:</b> ${{escHtml(r.name)}}`),
         hovertemplate: "%{{hovertext}}<extra></extra>",
         line: {{ color: "#f97316", width: 2, dash: "dash" }},
         marker: {{ size: 7, color: "#f97316" }},
@@ -365,17 +388,18 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
         .sort((a, b) => b.avg - a.avg)
         .slice(0, 25)
         .reverse();
+      const capLabels = uniqueLabelMap(scored.map(s => s.row));
       Plotly.newPlot("chart-capabilities", [{{
         type: "heatmap",
         x: caps.map(c => c.label),
-        y: scored.map(s => s.row.name),
+        y: scored.map(s => capLabels.get(s.row.id)),
         z: scored.map(s => caps.map(c => s.row[c.key])),
         colorscale: "YlGnBu",
         hoverongaps: false,
       }}], {{
         ...BASE_LAYOUT,
         title: titleObj("6-Domain Capability Indexes (Top 25 Models)"),
-        margin: {{ l: 210, r: 28, t: 84, b: 80 }},
+        margin: {{ l: 24, r: 28, t: 84, b: 80 }},
         yaxis: {{ automargin: true }},
       }}, {{ responsive: true }});
     }}
@@ -446,13 +470,15 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
         .sort((a, b) => b.cache_discount_pct - a.cache_discount_pct)
         .slice(0, 15)
         .reverse();
+      const waitLabels = uniqueLabelMap(waitTop);
+      const cacheLabels = uniqueLabelMap(cacheTop);
       const traces = [
         {{
           type: "bar",
           orientation: "h",
           name: "TTFT (s)",
           x: waitTop.map(r => r.ttft_s),
-          y: waitTop.map(r => r.name),
+          y: waitTop.map(r => waitLabels.get(r.id)),
           marker: {{ color: "#38bdf8" }},
           xaxis: "x",
           yaxis: "y",
@@ -462,7 +488,7 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
           orientation: "h",
           name: "Thinking Wait (TTFAT - TTFT, s)",
           x: waitTop.map(r => r.thinking_wait_s),
-          y: waitTop.map(r => r.name),
+          y: waitTop.map(r => waitLabels.get(r.id)),
           marker: {{ color: "#f59e0b" }},
           xaxis: "x",
           yaxis: "y",
@@ -472,7 +498,7 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
           orientation: "h",
           name: "Cache Discount %",
           x: cacheTop.map(r => r.cache_discount_pct),
-          y: cacheTop.map(r => r.name),
+          y: cacheTop.map(r => cacheLabels.get(r.id)),
           marker: {{ color: "#34d399" }},
           xaxis: "x2",
           yaxis: "y2",
@@ -482,7 +508,7 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
         ...BASE_LAYOUT,
         barmode: "stack",
         title: titleObj("Thinking Wait Breakdown (Top 15 Thinking Wait) & Prompt-Cache Discount %"),
-        margin: {{ l: 220, r: 28, t: 88, b: 52 }},
+        margin: {{ l: 24, r: 28, t: 88, b: 52 }},
         xaxis: {{ domain: [0, 1], anchor: "y", title: "Seconds", gridcolor: GRID_COLOR }},
         yaxis: {{ domain: [0.56, 1], anchor: "x", automargin: true }},
         xaxis2: {{ domain: [0, 1], anchor: "y2", title: "Cache Discount (%)", gridcolor: GRID_COLOR }},
