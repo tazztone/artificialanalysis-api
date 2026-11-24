@@ -291,6 +291,8 @@ class ChartTests(unittest.TestCase):
         min_ii="0",
         color_mode="speed",
         theme="dark",
+        preset="__NONE__",
+        exclude_models="",
         trigger_reset=False,
     ):
         from build_charts import render_html
@@ -344,6 +346,10 @@ els["color-mode"] = mkEl("color-mode");
 els["color-mode"].value = {json.dumps(color_mode)};
 els["theme-toggle"] = mkEl("theme-toggle");
 els["theme-toggle"].value = {json.dumps(theme)};
+els["preset-filter"] = mkEl("preset-filter");
+els["preset-filter"].value = {json.dumps(preset)};
+els["exclude-models"] = mkEl("exclude-models");
+els["exclude-models"].value = {json.dumps(exclude_models)};
 const PLOTS = {{}};
 const docAttrs = {{}};
 global.document = {{
@@ -362,6 +368,9 @@ console.log(JSON.stringify({{
   plots: PLOTS,
   doc_attrs: docAttrs,
   color_mode_val: els["color-mode"].value,
+  preset_val: els["preset-filter"].value,
+  exclude_models_val: els["exclude-models"].value,
+  "preset-filter": Boolean(els["preset-filter"]),
   summary_meta: els["summary-meta"].textContent,
   notes: {{
     cost: els["note-cost"].textContent,
@@ -986,6 +995,152 @@ console.log(JSON.stringify(samples.map(s => parseEffortVariant(s))));
         # Reset filters resets #color-mode to "speed"
         res_reset = self._run_chart_js(models, color_mode="creator", trigger_reset=True)
         self.assertEqual(res_reset["color_mode_val"], "speed")
+
+    def test_compute_family_hover_update_dims_and_connects_reasoning_levels(self):
+        from build_charts import render_html
+
+        if not shutil.which("node"):
+            self.skipTest("node not available")
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / "charts.html"
+            render_html(
+                {
+                    "synced_at": "2026-11-24T15:00:00+00:00",
+                    "tier": "free",
+                    "intelligence_index_version": 5,
+                    "count": 0,
+                    "data": [],
+                },
+                out_path=out,
+            )
+            html = out.read_text(encoding="utf-8")
+        js = re.findall(r"<script>(.*?)</script>", html, re.S)[-1]
+        fn_code = js.split("function init()")[0]
+        script = f"""
+global.document = {{
+  documentElement: {{ setAttribute() {{}} }},
+  getElementById() {{ return {{ textContent: '{{"rows":[],"capabilities":[],"intelligence_index_version":5,"synced_at":""}}' }}; }},
+}};
+{fn_code}
+const famA = JSON.stringify(["OpenAI", "GPT-6"]);
+const famB = JSON.stringify(["Anthropic", "Claude 5"]);
+const hoverState = {{
+  hoverLineTraceIdx: 3,
+  scatterTraces: [
+    {{
+      traceIdx: 1,
+      baseOpacity: [0.95, 0.16, 0.95],
+      points: [
+        {{ x: 0.8, y: 40, familyKey: famA, isReasoning: true, rank: 1 }},
+        {{ x: 1.5, y: 55, familyKey: famA, isReasoning: true, rank: 5 }},
+        {{ x: 0.2, y: 28, familyKey: famA, isReasoning: false, rank: -1 }},
+      ],
+    }},
+    {{
+      traceIdx: 2,
+      baseOpacity: 0.86,
+      points: [
+        {{ x: 0.5, y: 45, familyKey: famB, isReasoning: true, rank: 3 }},
+        {{ x: 1.0, y: 50, familyKey: famA, isReasoning: true, rank: 3 }},
+      ],
+    }},
+  ],
+}};
+const hovered = computeFamilyHoverUpdate(hoverState, {{ familyKey: famA }});
+const unhovered = computeFamilyHoverUpdate(hoverState, null);
+console.log(JSON.stringify({{ hovered, unhovered }}));
+"""
+        proc = subprocess.run(["node", "-e", script], capture_output=True, text=True, check=True)
+        out = json.loads(proc.stdout)
+        h = out["hovered"]
+        self.assertEqual(h["traceIndices"], [1, 2])
+        self.assertEqual(h["opacities"][0], [1.0, 1.0, 1.0])
+        self.assertEqual(h["opacities"][1], [0.12, 1.0])
+        # Sorted by rank (1 -> 3 -> 5), excluding Non-reasoning (0.2, 28)
+        self.assertEqual(h["lineX"], [0.8, 1.0, 1.5])
+        self.assertEqual(h["lineY"], [40, 50, 55])
+        self.assertTrue(h["lineVisible"])
+
+        u = out["unhovered"]
+        self.assertEqual(u["traceIndices"], [1, 2])
+        self.assertEqual(u["opacities"][0], [0.95, 0.16, 0.95])
+        self.assertEqual(u["opacities"][1], 0.86)
+        self.assertEqual(u["lineX"], [])
+        self.assertEqual(u["lineY"], [])
+        self.assertFalse(u["lineVisible"])
+
+    def test_apply_filters_and_exclusions_presets_and_substrings(self):
+        from build_charts import render_html
+
+        if not shutil.which("node"):
+            self.skipTest("node not available")
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / "charts.html"
+            render_html(
+                {
+                    "synced_at": "2026-11-24T15:00:00+00:00",
+                    "tier": "free",
+                    "intelligence_index_version": 5,
+                    "count": 0,
+                    "data": [],
+                },
+                out_path=out,
+            )
+            html = out.read_text(encoding="utf-8")
+        js = re.findall(r"<script>(.*?)</script>", html, re.S)[-1]
+        fn_code = js.split("function init()")[0]
+        script = f"""
+global.document = {{
+  documentElement: {{ setAttribute() {{}} }},
+  getElementById() {{ return {{ textContent: '{{"rows":[],"capabilities":[],"intelligence_index_version":5,"synced_at":""}}' }}; }},
+}};
+{fn_code}
+const rows = [
+  {{ id: "1", name: "GPT-6 (High)", creator: "OpenAI", release_date: "2026-09-01", intelligence_index: 50, cost_per_task: 0.5 }},
+  {{ id: "2", name: "GPT-6 (Low)", creator: "OpenAI", release_date: "2026-09-01", intelligence_index: 40, cost_per_task: 0.2 }},
+  {{ id: "3", name: "Claude 5 (Non-reasoning)", creator: "Anthropic", release_date: "2026-09-10", intelligence_index: 35, cost_per_task: 0.3 }},
+  {{ id: "4", name: "DeepSeek R2 (Max)", creator: "DeepSeek", release_date: "2026-10-01", intelligence_index: 55, cost_per_task: 0 }},
+  {{ id: "5", name: "Acme Small", creator: "Acme", release_date: "2026-10-05", intelligence_index: 25, cost_per_task: 0.1 }},
+];
+const byProvAndTerm = applyFiltersAndExclusions(rows, {{
+  creator: "__ALL__",
+  excludedProviders: ["Acme"],
+  excludeTerms: "non-reasoning, low",
+}}).map(r => r.id);
+const big3 = applyFiltersAndExclusions(rows, {{ preset: "big3" }}).map(r => r.id);
+const challengers = applyFiltersAndExclusions(rows, {{ preset: "challengers" }}).map(r => r.id);
+const reasoningOnly = applyFiltersAndExclusions(rows, {{ preset: "reasoning_only" }}).map(r => r.id);
+const paidFrontier = applyFiltersAndExclusions(rows, {{ preset: "paid_frontier" }}).map(r => r.id);
+console.log(JSON.stringify({{ byProvAndTerm, big3, challengers, reasoningOnly, paidFrontier }}));
+"""
+        proc = subprocess.run(["node", "-e", script], capture_output=True, text=True, check=True)
+        out = json.loads(proc.stdout)
+        self.assertEqual(out["byProvAndTerm"], ["1", "4"])
+        self.assertEqual(out["big3"], ["1", "2", "3"])
+        self.assertEqual(out["challengers"], ["4", "5"])
+        self.assertEqual(out["reasoningOnly"], ["1", "4"])
+        self.assertEqual(out["paidFrontier"], ["1", "2"])
+
+    def test_preset_filter_and_custom_preset_save_reset_in_dom(self):
+        def mk(mid, name, creator, ii, cost_task):
+            m = self._make_model(mid, name, ii, cost_task)
+            m["model_creator"] = {"id": creator.lower(), "name": creator}
+            return m
+
+        models = [
+            mk("o1", "GPT-6 (High)", "OpenAI", 50.0, 0.5),
+            mk("d1", "DeepSeek R2 (Max)", "DeepSeek", 55.0, 0.0),
+            mk("x1", "Acme Beta", "Acme", 25.0, 0.1),
+        ]
+        res_preset = self._run_chart_js(models, preset="big3")
+        cost_y = [t for t in res_preset["plots"]["chart-cost"]["traces"] if t.get("name") == "Models"][0]["y"]
+        self.assertEqual(cost_y, [50.0])
+
+        res_reset = self._run_chart_js(models, preset="big3", exclude_models="GPT-6", trigger_reset=True)
+        self.assertTrue(res_reset["preset-filter"])
+        self.assertEqual(res_reset["preset_val"], "__NONE__")
+        self.assertEqual(res_reset["exclude_models_val"], "")
+
 
 
 if __name__ == "__main__":

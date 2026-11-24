@@ -134,7 +134,13 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
     .meta {{ font-size:0.85rem; color:var(--muted); }}
     .controls {{ position:sticky; top:0; z-index:10; background:var(--controls-bg); backdrop-filter:blur(6px); padding:10px 24px; border-bottom:1px solid var(--border); display:flex; flex-wrap:wrap; gap:14px; align-items:center; font-size:0.85rem; }}
     .controls label {{ display:flex; align-items:center; gap:6px; }}
-    select, input[type="date"], input[type="search"] {{ background:var(--card); color:var(--text); border:1px solid var(--border); border-radius:6px; padding:4px 8px; }}
+    select, input[type="date"], input[type="search"], input[type="text"] {{ background:var(--card); color:var(--text); border:1px solid var(--border); border-radius:6px; padding:4px 8px; }}
+    .btn-sm {{ background:var(--btn-bg); color:var(--btn-text); border:0; border-radius:6px; padding:5px 10px; cursor:pointer; font-size:0.82rem; }}
+    .exclusion-panel {{ background:var(--card); border-bottom:1px solid var(--border); padding:12px 24px; display:flex; flex-direction:column; gap:10px; font-size:0.85rem; }}
+    .exclusion-panel[hidden] {{ display:none; }}
+    .exclusion-row {{ display:flex; flex-wrap:wrap; gap:10px; align-items:center; }}
+    .provider-grid {{ display:flex; flex-wrap:wrap; gap:8px 14px; align-items:center; }}
+    .provider-grid label {{ display:flex; align-items:center; gap:4px; cursor:pointer; }}
     main {{ padding:20px 24px; display:grid; grid-template-columns:1fr; gap:20px; max-width:1400px; margin:0 auto; }}
     .card {{ background:var(--card); border:1px solid var(--border); border-radius:10px; padding:14px; }}
     .card-note {{ font-size:0.8rem; color:var(--muted); margin:4px 0 8px; }}
@@ -200,7 +206,35 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
         <option value="light">Light (AA)</option>
       </select>
     </label>
-    <button id="reset-filters" type="button" style="background:var(--btn-bg);color:var(--btn-text);border:0;border-radius:6px;padding:5px 10px;cursor:pointer;">Reset</button>
+    <label>Preset:
+      <select id="preset-filter">
+        <option value="__NONE__" selected>Preset: None</option>
+        <option value="top_labs">Top Frontier Labs</option>
+        <option value="big3">Big 3 US Labs</option>
+        <option value="challengers">Challenger Labs (Excl. Big 3)</option>
+        <option value="reasoning_only">Reasoning Frontier (Excl. Non-reasoning/Low/Minimal)</option>
+        <option value="paid_frontier">Paid Frontier (Excl. $0 &amp; Non-reasoning)</option>
+      </select>
+    </label>
+    <button id="toggle-exclusions" type="button" class="btn-sm">Filter Providers / Models</button>
+    <button id="reset-filters" type="button" class="btn-sm">Reset</button>
+  </section>
+  <section id="exclusion-panel" class="exclusion-panel" hidden>
+    <div class="exclusion-row">
+      <strong>Providers:</strong>
+      <button id="providers-all" type="button" class="btn-sm">All</button>
+      <button id="providers-none" type="button" class="btn-sm">None</button>
+      <div id="provider-checkboxes" class="provider-grid"></div>
+    </div>
+    <div class="exclusion-row">
+      <label>Hide models:
+        <input id="exclude-models" type="search" placeholder="Hide models (comma-separated)..." />
+      </label>
+      <span id="last-clicked-action"></span>
+      <input id="save-preset-name" type="text" placeholder="Custom preset name..." />
+      <button id="save-preset-btn" type="button" class="btn-sm">Save Preset</button>
+      <button id="delete-preset-btn" type="button" class="btn-sm">Delete Custom</button>
+    </div>
   </section>
   <main>
     <section class="card">
@@ -495,6 +529,152 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
       return `<b>${{escHtml(r.name)}}</b> (${{escHtml(r.creator)}})<br>Released: ${{escHtml(r.release_date || "n/a")}}<br>Intelligence: ${{fmt(r.intelligence_index)}}<br>Cost/Task: $${{fmt(r.cost_per_task)}}<br>Blended 3:1: $${{fmt(r.blended_price_3_to_1)}}/1M<br>Speed: ${{fmt(r.output_tps, " tok/s")}}<br>TTFAT: ${{fmt(r.ttfat_s, "s")}} (TTFT ${{fmt(r.ttft_s, "s")}})`;
     }}
 
+    const TOP_FRONTIER_LABS = new Set(["OpenAI", "Anthropic", "Google", "DeepSeek", "Alibaba", "SpaceXAI", "Meta", "Z AI", "Mistral", "Kimi"]);
+    const BIG3_LABS = new Set(["OpenAI", "Anthropic", "Google"]);
+    const CUSTOM_PRESETS_KEY = "aa_free_tier_custom_presets_v1";
+
+    function loadCustomPresets() {{
+      try {{
+        if (typeof localStorage === "undefined" || !localStorage) return {{}};
+        const raw = localStorage.getItem(CUSTOM_PRESETS_KEY);
+        if (!raw) return {{}};
+        const parsed = JSON.parse(raw);
+        return (parsed && typeof parsed === "object" && !Array.isArray(parsed)) ? parsed : {{}};
+      }} catch (_e) {{
+        return {{}};
+      }}
+    }}
+
+    function saveCustomPresets(presets) {{
+      try {{
+        if (typeof localStorage === "undefined" || !localStorage) return false;
+        localStorage.setItem(CUSTOM_PRESETS_KEY, JSON.stringify(presets || {{}}));
+        return true;
+      }} catch (_e) {{
+        return false;
+      }}
+    }}
+
+    function parseExcludeTerms(val) {{
+      if (Array.isArray(val)) {{
+        return val.map(s => String(s || "").trim().toLowerCase()).filter(Boolean);
+      }}
+      return String(val || "").split(",").map(s => s.trim().toLowerCase()).filter(Boolean);
+    }}
+
+    function applyFiltersAndExclusions(rows, state = {{}}) {{
+      const creator = state.creator || "__ALL__";
+      const minDate = state.minDate || "";
+      const minII = Number(state.minII) || 0;
+      const preset = state.preset || "__NONE__";
+      const excludedSet = new Set(state.excludedProviders || []);
+      const terms = parseExcludeTerms(state.excludeTerms ?? state.excludeModels ?? "");
+      let customDef = null;
+      if (preset.startsWith("custom:") && state.customPresets) {{
+        customDef = state.customPresets[preset.slice(7)] || null;
+      }}
+      const customExcluded = customDef ? new Set(customDef.excludedProviders || []) : null;
+      const customTerms = customDef ? parseExcludeTerms(customDef.excludeTerms ?? customDef.excludeModels ?? "") : [];
+
+      return rows.filter(r => {{
+        if (creator !== "__ALL__" && r.creator !== creator) return false;
+        if (minDate && (!r.release_date || r.release_date < minDate)) return false;
+        if (minII > 0 && (r.intelligence_index === null || r.intelligence_index < minII)) return false;
+        if (excludedSet.has(r.creator)) return false;
+        if (customExcluded && customExcluded.has(r.creator)) return false;
+
+        if (preset === "top_labs" && !TOP_FRONTIER_LABS.has(r.creator)) return false;
+        if (preset === "big3" && !BIG3_LABS.has(r.creator)) return false;
+        if (preset === "challengers" && BIG3_LABS.has(r.creator)) return false;
+        if (preset === "reasoning_only") {{
+          const pv = parseEffortVariant(r.name);
+          if (!pv.isReasoning || pv.rank <= 1) return false;
+        }}
+        if (preset === "paid_frontier") {{
+          const pv = parseEffortVariant(r.name);
+          if (r.cost_per_task === 0 || !pv.isReasoning) return false;
+        }}
+
+        const allTerms = customTerms.length ? [...terms, ...customTerms] : terms;
+        if (allTerms.length > 0) {{
+          const nameLc = String(r.name || "").toLowerCase();
+          const creatorLc = String(r.creator || "").toLowerCase();
+          if (allTerms.some(t => nameLc.includes(t) || creatorLc.includes(t))) return false;
+        }}
+        return true;
+      }});
+    }}
+
+    function computeFamilyHoverUpdate(hoverState, hoveredDatum) {{
+      const scatterTraces = (hoverState && hoverState.scatterTraces) || [];
+      const traceIndices = scatterTraces.map(st => st.traceIdx);
+      if (!hoveredDatum || !hoveredDatum.familyKey) {{
+        return {{
+          traceIndices,
+          opacities: scatterTraces.map(st => st.baseOpacity),
+          lineX: [],
+          lineY: [],
+          lineVisible: false,
+        }};
+      }}
+      const targetKey = hoveredDatum.familyKey;
+      const opacities = [];
+      const reasoningPts = [];
+      for (const st of scatterTraces) {{
+        opacities.push(st.points.map(pt => (pt.familyKey === targetKey ? 1.0 : 0.12)));
+        for (const pt of st.points) {{
+          if (pt.familyKey === targetKey && pt.isReasoning === true) {{
+            reasoningPts.push(pt);
+          }}
+        }}
+      }}
+      reasoningPts.sort((a, b) => (a.rank - b.rank) || ((a.x ?? 0) - (b.x ?? 0)));
+      const lineX = reasoningPts.map(p => p.x);
+      const lineY = reasoningPts.map(p => p.y);
+      return {{
+        traceIndices,
+        opacities,
+        lineX,
+        lineY,
+        lineVisible: lineX.length >= 2,
+      }};
+    }}
+
+    function attachFamilyHover(divId, hoverState, onModelClick) {{
+      const gd = document.getElementById(divId);
+      if (!gd || typeof gd.on !== "function") return;
+      gd.__aaHoverState = hoverState;
+      gd.__aaOnModelClick = onModelClick;
+      if (!gd.__aaHandlersBound) {{
+        gd.__aaHandlersBound = true;
+        gd.on("plotly_hover", ev => {{
+          const pt = ev && ev.points && ev.points[0];
+          const datum = pt && pt.customdata;
+          if (!datum || !datum.familyKey || !gd.__aaHoverState) return;
+          const upd = computeFamilyHoverUpdate(gd.__aaHoverState, datum);
+          if (typeof Plotly !== "undefined" && typeof Plotly.restyle === "function") {{
+            Plotly.restyle(gd, {{ "marker.opacity": upd.opacities }}, upd.traceIndices);
+            Plotly.restyle(gd, {{ x: [upd.lineX], y: [upd.lineY], visible: [upd.lineVisible] }}, [gd.__aaHoverState.hoverLineTraceIdx]);
+          }}
+        }});
+        gd.on("plotly_unhover", () => {{
+          if (!gd.__aaHoverState) return;
+          const upd = computeFamilyHoverUpdate(gd.__aaHoverState, null);
+          if (typeof Plotly !== "undefined" && typeof Plotly.restyle === "function") {{
+            Plotly.restyle(gd, {{ "marker.opacity": upd.opacities }}, upd.traceIndices);
+            Plotly.restyle(gd, {{ x: [[]], y: [[]], visible: [false] }}, [gd.__aaHoverState.hoverLineTraceIdx]);
+          }}
+        }});
+        gd.on("plotly_click", ev => {{
+          const pt = ev && ev.points && ev.points[0];
+          const datum = pt && pt.customdata;
+          if (datum && typeof gd.__aaOnModelClick === "function") {{
+            gd.__aaOnModelClick(datum);
+          }}
+        }});
+      }}
+    }}
+
     function renderTradeoff(divId, noteId, rows, xKey, xLabel, title, scale, includeZero, isCostChart = true, opts = {{}}) {{
       const search = (opts.search || "").trim().toLowerCase();
       const labelMode = opts.labelMode || "auto";
@@ -535,6 +715,27 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
       }}
 
       const traces = [];
+      const scatterTraces = [];
+      const makeCustomData = r => {{
+        const pv = parseEffortVariant(r.name);
+        return {{
+          id: r.id,
+          name: r.name,
+          familyKey: JSON.stringify([r.creator, pv.family]),
+          isReasoning: pv.isReasoning,
+          rank: pv.rank,
+        }};
+      }};
+      const makePointMeta = r => {{
+        const pv = parseEffortVariant(r.name);
+        return {{
+          x: plotX(r),
+          y: r.intelligence_index,
+          familyKey: JSON.stringify([r.creator, pv.family]),
+          isReasoning: pv.isReasoning,
+          rank: pv.rank,
+        }};
+      }};
       const isParetoLabeled = labelMode === "pareto";
       const paretoColor = colorMode === "creator" ? (tokens.isLight ? "#111827" : "#f97316") : tokens.paretoLine;
       traces.push({{
@@ -601,34 +802,41 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
         }}
         for (const [grp, items] of byGroup.entries()) {{
           if (items.length === 0) continue;
+          const baseOp = pointOpacity(items);
+          const traceIdx = traces.length;
           traces.push({{
             type: "scatter",
             mode: "markers",
             name: grp,
             x: items.map(plotX),
             y: items.map(r => r.intelligence_index),
+            customdata: items.map(makeCustomData),
             text: items.map(hoverText),
             hovertemplate: "%{{text}}<extra></extra>",
             marker: {{
               size: 10,
               color: colorMap.get(grp),
-              opacity: pointOpacity(items),
+              opacity: baseOp,
               line: {{ width: 1, color: tokens.markerStroke }},
             }},
           }});
+          scatterTraces.push({{ traceIdx, baseOpacity: baseOp, points: items.map(makePointMeta) }});
         }}
       }} else {{
+        const speedOp = pointOpacity(speedRows);
+        const speedIdx = traces.length;
         traces.push({{
           type: "scatter",
           mode: "markers",
           name: "Models",
           x: speedRows.map(r => r[xKey]),
           y: speedRows.map(r => r.intelligence_index),
+          customdata: speedRows.map(makeCustomData),
           text: speedRows.map(hoverText),
           hovertemplate: "%{{text}}<extra></extra>",
           marker: {{
             size: 10,
-            opacity: pointOpacity(speedRows),
+            opacity: speedOp,
             color: speedRows.map(r => r.output_tps),
             colorscale: tokens.plasma,
             showscale: true,
@@ -636,41 +844,50 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
             line: {{ width: 1, color: tokens.markerStroke }},
           }},
         }});
+        scatterTraces.push({{ traceIdx: speedIdx, baseOpacity: speedOp, points: speedRows.map(makePointMeta) }});
         if (noSpeedRows.length > 0) {{
+          const nsOp = pointOpacity(noSpeedRows);
+          const nsIdx = traces.length;
           traces.push({{
             type: "scatter",
             mode: "markers",
             name: "No speed data",
             x: noSpeedRows.map(r => r[xKey]),
             y: noSpeedRows.map(r => r.intelligence_index),
+            customdata: noSpeedRows.map(makeCustomData),
             text: noSpeedRows.map(hoverText),
             hovertemplate: "%{{text}}<extra></extra>",
             marker: {{
               size: 10,
               symbol: "circle-open",
               color: tokens.noSpeed,
-              opacity: pointOpacity(noSpeedRows),
+              opacity: nsOp,
               line: {{ width: 1.5, color: tokens.noSpeed }},
             }},
           }});
+          scatterTraces.push({{ traceIdx: nsIdx, baseOpacity: nsOp, points: noSpeedRows.map(makePointMeta) }});
         }}
         if (zeroRows.length > 0) {{
+          const zOp = pointOpacity(zeroRows);
+          const zIdx = traces.length;
           traces.push({{
             type: "scatter",
             mode: "markers",
             name: scale === "log" ? "$0 Models (log floor)" : "$0 Models",
             x: zeroRows.map(plotX),
             y: zeroRows.map(r => r.intelligence_index),
+            customdata: zeroRows.map(makeCustomData),
             text: zeroRows.map(hoverText),
             hovertemplate: "%{{text}}<extra></extra>",
             marker: {{
               size: 11,
               symbol: "diamond",
               color: tokens.zeroMarker,
-              opacity: pointOpacity(zeroRows),
+              opacity: zOp,
               line: {{ width: 1, color: tokens.zeroStroke }},
             }},
           }});
+          scatterTraces.push({{ traceIdx: zIdx, baseOpacity: zOp, points: zeroRows.map(makePointMeta) }});
         }}
       }}
       if (labelMode === "auto") {{
@@ -736,6 +953,20 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
           font: {{ size: 11, color: tokens.sweetSpotText }},
         }});
       }}
+      const hoverLineColor = tokens.isLight ? "#0f172a" : "#f8fafc";
+      traces.push({{
+        type: "scatter",
+        mode: "lines+markers",
+        name: "__hover_family_line",
+        x: [],
+        y: [],
+        visible: false,
+        showlegend: false,
+        hoverinfo: "skip",
+        line: {{ color: hoverLineColor, width: 2.5 }},
+        marker: {{ size: 6, color: hoverLineColor }},
+      }});
+      const hoverState = {{ hoverLineTraceIdx: traces.length - 1, scatterTraces }};
       const layoutBase = baseLayout(tokens);
       if (colorMode === "creator") {{
         layoutBase.margin = {{ ...layoutBase.margin, t: 96 }};
@@ -749,6 +980,7 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
         annotations,
         legend: {{ orientation: "h", x: 0, y: 1.02, xanchor: "left", yanchor: "bottom" }},
       }}, {{ responsive: true }});
+      attachFamilyHover(divId, hoverState, opts.onModelClick);
     }}
 
     function renderCapabilities(rows, tokens) {{
@@ -895,13 +1127,93 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
 
     function init() {{
       const creatorSel = document.getElementById("creator-filter");
+      const presetSel = document.getElementById("preset-filter");
+      const excludeInput = document.getElementById("exclude-models");
+      const toggleExclBtn = document.getElementById("toggle-exclusions");
+      const exclPanel = document.getElementById("exclusion-panel");
+      const provContainer = document.getElementById("provider-checkboxes");
+      const lastClickedEl = document.getElementById("last-clicked-action");
+      const savePresetName = document.getElementById("save-preset-name");
+      const savePresetBtn = document.getElementById("save-preset-btn");
+      const deletePresetBtn = document.getElementById("delete-preset-btn");
+
       const creators = [...new Set(PAYLOAD.rows.map(r => r.creator))].sort();
+      const providerChecks = new Map();
       for (const c of creators) {{
         const opt = document.createElement("option");
         opt.value = c;
         opt.textContent = c;
         creatorSel.appendChild(opt);
+
+        const lbl = document.createElement("label");
+        const cb = document.createElement("input");
+        cb.type = "checkbox";
+        cb.value = c;
+        cb.checked = true;
+        if (cb.addEventListener) cb.addEventListener("change", () => redraw());
+        if (lbl.appendChild) {{
+          lbl.appendChild(cb);
+          lbl.appendChild(document.createTextNode ? document.createTextNode(" " + c) : Object.assign(document.createElement("span"), {{ textContent: " " + c }}));
+          if (provContainer && provContainer.appendChild) provContainer.appendChild(lbl);
+        }}
+        providerChecks.set(c, cb);
       }}
+
+      let customPresets = loadCustomPresets();
+      const renderCustomPresetOptions = () => {{
+        if (!presetSel) return;
+        if (presetSel.querySelectorAll) {{
+          for (const opt of presetSel.querySelectorAll('option[data-custom="1"]')) {{
+            if (opt.remove) opt.remove();
+          }}
+        }}
+        for (const name of Object.keys(customPresets).sort()) {{
+          const opt = document.createElement("option");
+          opt.value = `custom:${{name}}`;
+          opt.textContent = `Custom: ${{name}}`;
+          if (opt.setAttribute) opt.setAttribute("data-custom", "1");
+          presetSel.appendChild(opt);
+        }}
+      }};
+      renderCustomPresetOptions();
+
+      const getExcludedProviders = () => {{
+        const excluded = new Set();
+        for (const [c, cb] of providerChecks.entries()) {{
+          if (cb && cb.checked === false) excluded.add(c);
+        }}
+        return excluded;
+      }};
+
+      const setExcludedProviders = (excludedList) => {{
+        const exSet = new Set(excludedList || []);
+        for (const [c, cb] of providerChecks.entries()) {{
+          if (cb) cb.checked = !exSet.has(c);
+        }}
+      }};
+
+      const onModelClick = (datum) => {{
+        if (!datum || !datum.name || !lastClickedEl) return;
+        const modelName = datum.name;
+        if (lastClickedEl.replaceChildren && document.createElement) {{
+          const btn = document.createElement("button");
+          btn.type = "button";
+          btn.className = "btn-sm";
+          btn.textContent = `Hide ${{modelName}}`;
+          if (btn.addEventListener) {{
+            btn.addEventListener("click", () => {{
+              const existing = parseExcludeTerms(excludeInput ? excludeInput.value : "");
+              if (!existing.includes(modelName.toLowerCase()) && excludeInput) {{
+                excludeInput.value = excludeInput.value.trim()
+                  ? `${{excludeInput.value.trim()}}, ${{modelName}}`
+                  : modelName;
+              }}
+              redraw();
+            }});
+          }}
+          lastClickedEl.replaceChildren(btn);
+        }}
+      }};
 
       const redraw = () => {{
         const creator = creatorSel.value;
@@ -914,23 +1226,37 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
         const waitMetric = document.getElementById("wait-metric").value;
         const minII = Number(document.getElementById("min-ii-filter").value) || 0;
         const theme = document.getElementById("theme-toggle").value || "dark";
+        const preset = presetSel ? (presetSel.value || "__NONE__") : "__NONE__";
+        const excludeTerms = excludeInput ? (excludeInput.value || "") : "";
+        const excludedProviders = getExcludedProviders();
+
         if (document.documentElement && document.documentElement.setAttribute) {{
           document.documentElement.setAttribute("data-theme", theme);
         }}
         const tokens = themeTokens(theme);
-        const filtered = PAYLOAD.rows
-          .filter(r => {{
-            if (creator !== "__ALL__" && r.creator !== creator) return false;
-            if (minDate && (!r.release_date || r.release_date < minDate)) return false;
-            if (minII > 0 && (r.intelligence_index === null || r.intelligence_index < minII)) return false;
-            return true;
-          }})
-          .map(r => ({{
-            ...r,
-            est_500_tok_s: (r.ttfat_s !== null && r.output_tps !== null && r.output_tps > 0)
-              ? (r.ttfat_s + 500 / r.output_tps)
-              : null,
-          }}));
+        const filtered = applyFiltersAndExclusions(PAYLOAD.rows, {{
+          creator,
+          minDate,
+          minII,
+          preset,
+          excludedProviders,
+          excludeTerms,
+          customPresets,
+        }}).map(r => ({{
+          ...r,
+          est_500_tok_s: (r.ttfat_s !== null && r.output_tps !== null && r.output_tps > 0)
+            ? (r.ttfat_s + 500 / r.output_tps)
+            : null,
+        }}));
+
+        const hiddenCount = PAYLOAD.rows.length - filtered.length;
+        const hasExclusions = excludedProviders.size > 0 || parseExcludeTerms(excludeTerms).length > 0 || preset !== "__NONE__";
+        if (toggleExclBtn) {{
+          toggleExclBtn.textContent = hasExclusions && hiddenCount > 0
+            ? `Filter Providers / Models (${{hiddenCount}} hidden)`
+            : "Filter Providers / Models";
+        }}
+
         const chart1Plottable = filtered.filter(r =>
           r.cost_per_task !== null &&
           r.intelligence_index !== null &&
@@ -939,7 +1265,7 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
         document.getElementById("summary-meta").textContent =
           `II v${{PAYLOAD.intelligence_index_version}} · ${{chart1Plottable}} plotted (Chart 1) · ${{filtered.length}}/${{PAYLOAD.rows.length}} models · synced ${{PAYLOAD.synced_at}}`;
 
-        const tradeOpts = {{ search, labelMode, colorMode, tokens }};
+        const tradeOpts = {{ search, labelMode, colorMode, tokens, onModelClick }};
         renderTradeoff("chart-cost", "note-cost", filtered, "cost_per_task", "Cost per Task (USD)", "Intelligence Index vs. Cost per Task vs. Output Speed", scale, includeZero, true, tradeOpts);
 
         const isEst500 = waitMetric === "est_500_tok_s";
@@ -961,6 +1287,59 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
       for (const id of ["creator-filter", "date-filter", "scale-filter", "zero-filter", "color-mode", "label-mode", "wait-metric", "min-ii-filter", "theme-toggle"]) {{
         document.getElementById(id).addEventListener("change", redraw);
       }}
+      if (presetSel && presetSel.addEventListener) {{
+        presetSel.addEventListener("change", () => {{
+          const val = presetSel.value || "__NONE__";
+          if (val.startsWith("custom:") && customPresets[val.slice(7)]) {{
+            const def = customPresets[val.slice(7)];
+            setExcludedProviders(def.excludedProviders || []);
+            if (excludeInput) excludeInput.value = def.excludeTerms || "";
+          }}
+          redraw();
+        }});
+      }}
+      if (toggleExclBtn && toggleExclBtn.addEventListener) {{
+        toggleExclBtn.addEventListener("click", () => {{
+          if (exclPanel) exclPanel.hidden = !exclPanel.hidden;
+        }});
+      }}
+      const provAllBtn = document.getElementById("providers-all");
+      if (provAllBtn && provAllBtn.addEventListener) {{
+        provAllBtn.addEventListener("click", () => {{ setExcludedProviders([]); redraw(); }});
+      }}
+      const provNoneBtn = document.getElementById("providers-none");
+      if (provNoneBtn && provNoneBtn.addEventListener) {{
+        provNoneBtn.addEventListener("click", () => {{ setExcludedProviders(creators); redraw(); }});
+      }}
+      if (excludeInput && excludeInput.addEventListener) {{
+        excludeInput.addEventListener("input", redraw);
+      }}
+      if (savePresetBtn && savePresetBtn.addEventListener) {{
+        savePresetBtn.addEventListener("click", () => {{
+          const name = (savePresetName ? savePresetName.value : "").trim();
+          if (!name) return;
+          customPresets[name] = {{
+            excludedProviders: [...getExcludedProviders()],
+            excludeTerms: excludeInput ? excludeInput.value : "",
+          }};
+          saveCustomPresets(customPresets);
+          renderCustomPresetOptions();
+          if (presetSel) presetSel.value = `custom:${{name}}`;
+          if (savePresetName) savePresetName.value = "";
+          redraw();
+        }});
+      }}
+      if (deletePresetBtn && deletePresetBtn.addEventListener) {{
+        deletePresetBtn.addEventListener("click", () => {{
+          const val = presetSel ? presetSel.value : "";
+          if (!val || !val.startsWith("custom:")) return;
+          delete customPresets[val.slice(7)];
+          saveCustomPresets(customPresets);
+          renderCustomPresetOptions();
+          if (presetSel) presetSel.value = "__NONE__";
+          redraw();
+        }});
+      }}
       document.getElementById("search-filter").addEventListener("input", redraw);
       document.getElementById("reset-filters").addEventListener("click", () => {{
         creatorSel.value = "__ALL__";
@@ -973,6 +1352,10 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
         document.getElementById("wait-metric").value = "ttfat_s";
         document.getElementById("min-ii-filter").value = "0";
         document.getElementById("theme-toggle").value = "dark";
+        if (presetSel) presetSel.value = "__NONE__";
+        if (excludeInput) excludeInput.value = "";
+        setExcludedProviders([]);
+        if (lastClickedEl) lastClickedEl.textContent = "";
         redraw();
       }});
       redraw();
