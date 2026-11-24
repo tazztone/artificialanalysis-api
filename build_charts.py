@@ -125,13 +125,14 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
   <title>Artificial Analysis Free-Tier Charts (II v{title_ver})</title>
   <script src="{PLOTLY_CDN}"></script>
   <style>
-    :root {{ --bg:#0f172a; --card:#1e293b; --text:#e2e8f0; --muted:#94a3b8; --border:#334155; --accent:#38bdf8; }}
+    :root {{ --bg:#0f172a; --card:#1e293b; --text:#e2e8f0; --muted:#94a3b8; --border:#334155; --accent:#38bdf8; --controls-bg:rgba(15,23,42,0.95); --btn-bg:#334155; --btn-text:#e2e8f0; }}
+    :root[data-theme="light"] {{ --bg:#f8fafc; --card:#ffffff; --text:#0f172a; --muted:#475569; --border:#cbd5e1; --accent:#0284c7; --controls-bg:rgba(248,250,252,0.95); --btn-bg:#e2e8f0; --btn-text:#0f172a; }}
     * {{ box-sizing: border-box; }}
     body {{ margin:0; font-family: system-ui, -apple-system, sans-serif; background:var(--bg); color:var(--text); }}
     header {{ padding:16px 24px; border-bottom:1px solid var(--border); display:flex; flex-wrap:wrap; gap:12px; align-items:center; justify-content:space-between; }}
     h1 {{ margin:0; font-size:1.15rem; }}
     .meta {{ font-size:0.85rem; color:var(--muted); }}
-    .controls {{ position:sticky; top:0; z-index:10; background:rgba(15,23,42,0.95); backdrop-filter:blur(6px); padding:10px 24px; border-bottom:1px solid var(--border); display:flex; flex-wrap:wrap; gap:14px; align-items:center; font-size:0.85rem; }}
+    .controls {{ position:sticky; top:0; z-index:10; background:var(--controls-bg); backdrop-filter:blur(6px); padding:10px 24px; border-bottom:1px solid var(--border); display:flex; flex-wrap:wrap; gap:14px; align-items:center; font-size:0.85rem; }}
     .controls label {{ display:flex; align-items:center; gap:6px; }}
     select, input[type="date"], input[type="search"] {{ background:var(--card); color:var(--text); border:1px solid var(--border); border-radius:6px; padding:4px 8px; }}
     main {{ padding:20px 24px; display:grid; grid-template-columns:1fr; gap:20px; max-width:1400px; margin:0 auto; }}
@@ -171,9 +172,29 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
         <option value="est_500_tok_s">Est. 500-tok (s)</option>
       </select>
     </label>
+    <label>Min II:
+      <select id="min-ii-filter">
+        <option value="0" selected>All II</option>
+        <option value="20">20+</option>
+        <option value="35">35+</option>
+        <option value="50">50+</option>
+      </select>
+    </label>
     <label><input id="zero-filter" type="checkbox" checked /> Include $0 models (cost charts)</label>
-    <label><input id="pareto-labels" type="checkbox" checked /> Pareto labels</label>
-    <button id="reset-filters" type="button" style="background:#334155;color:#e2e8f0;border:0;border-radius:6px;padding:5px 10px;cursor:pointer;">Reset</button>
+    <label>
+      <select id="label-mode">
+        <option value="auto" selected>Labels: Auto (spaced)</option>
+        <option value="pareto">Labels: All Pareto</option>
+        <option value="off">Labels: Off</option>
+      </select>
+    </label>
+    <label>Theme:
+      <select id="theme-toggle">
+        <option value="dark" selected>Dark</option>
+        <option value="light">Light (AA)</option>
+      </select>
+    </label>
+    <button id="reset-filters" type="button" style="background:var(--btn-bg);color:var(--btn-text);border:0;border-radius:6px;padding:5px 10px;cursor:pointer;">Reset</button>
   </section>
   <main>
     <section class="card">
@@ -208,14 +229,142 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
   <script id="aa-data" type="application/json">{safe_json}</script>
   <script>
     const PAYLOAD = JSON.parse(document.getElementById("aa-data").textContent);
-    const GRID_COLOR = "rgba(148,163,184,0.16)";
-    const BASE_LAYOUT = {{
-      paper_bgcolor: "rgba(0,0,0,0)",
-      plot_bgcolor: "#0f172a",
-      font: {{ color: "#e2e8f0" }},
-      margin: {{ l: 64, r: 28, t: 84, b: 56 }},
-      hovermode: "closest",
-    }};
+    const PLASMA_DARK = [[0, "#0d0887"], [0.25, "#7e03a8"], [0.5, "#cc4778"], [0.75, "#f89540"], [1, "#f0f921"]];
+    const PLASMA_LIGHT = [[0, "#2e1065"], [0.33, "#9d174d"], [0.66, "#ea580c"], [1, "#ca8a04"]];
+    const LOG_TICK_CANDIDATES = [0.005, 0.01, 0.02, 0.05, 0.1, 0.2, 0.3, 0.5, 1, 2, 3, 5, 10, 20, 30, 50, 100, 200, 300];
+
+    function themeTokens(theme) {{
+      if (theme === "light") {{
+        return {{
+          isLight: true,
+          plasma: PLASMA_LIGHT,
+          paperBg: "#ffffff",
+          plotBg: "#ffffff",
+          text: "#0f172a",
+          muted: "#475569",
+          grid: "rgba(15,23,42,0.10)",
+          markerStroke: "rgba(15, 23, 42, 0.28)",
+          paretoLine: "#ea580c",
+          paretoLabel: "#9a3412",
+          zeroMarker: "#0891b2",
+          zeroStroke: "#ffffff",
+          noSpeed: "#64748b",
+          sweetSpotFill: "rgba(22, 163, 74, 0.08)",
+          sweetSpotBorder: "rgba(22, 163, 74, 0.35)",
+          sweetSpotText: "rgba(21, 128, 61, 0.85)",
+          capColorscale: "YlGnBu",
+        }};
+      }}
+      return {{
+        isLight: false,
+        plasma: PLASMA_DARK,
+        paperBg: "rgba(0,0,0,0)",
+        plotBg: "#0f172a",
+        text: "#e2e8f0",
+        muted: "#94a3b8",
+        grid: "rgba(148,163,184,0.16)",
+        markerStroke: "rgba(226, 232, 240, 0.45)",
+        paretoLine: "#f97316",
+        paretoLabel: "#fdba74",
+        zeroMarker: "#22d3ee",
+        zeroStroke: "#0f172a",
+        noSpeed: "#94a3b8",
+        sweetSpotFill: "rgba(34, 197, 94, 0.08)",
+        sweetSpotBorder: "rgba(34, 197, 94, 0.35)",
+        sweetSpotText: "rgba(134, 239, 172, 0.8)",
+        capColorscale: "YlGnBu",
+      }};
+    }}
+
+    function baseLayout(tokens) {{
+      return {{
+        paper_bgcolor: tokens.paperBg,
+        plot_bgcolor: tokens.plotBg,
+        font: {{ color: tokens.text }},
+        margin: {{ l: 64, r: 28, t: 84, b: 56 }},
+        hovermode: "closest",
+      }};
+    }}
+
+    function buildLogTicks(minX, maxX, isCost) {{
+      if (!Number.isFinite(minX) || !Number.isFinite(maxX) || minX <= 0 || maxX <= 0) {{
+        return {{ tickvals: [], ticktext: [] }};
+      }}
+      const lo = minX * 0.85;
+      const hi = maxX * 1.15;
+      const tickvals = [];
+      let lastLog = -Infinity;
+      for (const v of LOG_TICK_CANDIDATES) {{
+        if (v < lo || v > hi) continue;
+        const lv = Math.log10(v);
+        if (lv - lastLog >= 0.26) {{
+          tickvals.push(v);
+          lastLog = lv;
+        }}
+      }}
+      if (tickvals.length === 0) {{
+        const nearest = LOG_TICK_CANDIDATES.reduce((best, v) =>
+          Math.abs(Math.log10(v) - Math.log10(minX)) < Math.abs(Math.log10(best) - Math.log10(minX)) ? v : best
+        );
+        tickvals.push(nearest);
+      }}
+      const ticktext = tickvals.map(v => (isCost ? `$${{v}}` : `${{v}}s`));
+      return {{ tickvals, ticktext }};
+    }}
+
+    function shortLabel(name) {{
+      return String(name ?? "").replace(/,\\s*Default Fallback(?=\\))/g, "");
+    }}
+
+    function median(vals) {{
+      if (!vals.length) return null;
+      const s = [...vals].sort((a, b) => a - b);
+      const mid = Math.floor(s.length / 2);
+      return s.length % 2 === 1 ? s[mid] : (s[mid - 1] + s[mid]) / 2;
+    }}
+
+    function normCoord(val, min, max, isLog) {{
+      if (isLog) {{
+        if (val <= 0 || min <= 0 || max <= 0) return 0;
+        const lMin = Math.log10(min);
+        const lMax = Math.log10(max);
+        return lMax === lMin ? 0.5 : (Math.log10(val) - lMin) / (lMax - lMin);
+      }}
+      return max === min ? 0.5 : (val - min) / (max - min);
+    }}
+
+    function edgeTextPos(nx, idx) {{
+      if (nx > 0.78) return "top left";
+      if (nx < 0.12) return "top right";
+      return idx % 2 === 0 ? "top center" : "bottom center";
+    }}
+
+    function placeLabels(candidates, xKey, yKey, scale, bounds) {{
+      const isLog = scale === "log";
+      const getX = bounds.plotX || (r => r[xKey]);
+      const placed = [];
+      for (const r of candidates) {{
+        const xv = getX(r);
+        const yv = r[yKey];
+        if (xv === null || xv === undefined || yv === null || yv === undefined) continue;
+        if (isLog && xv <= 0) continue;
+        const nx = normCoord(xv, bounds.xMin, bounds.xMax, isLog);
+        const ny = normCoord(yv, bounds.yMin, bounds.yMax, false);
+        const overlaps = placed.some(p => Math.abs(nx - p.nx) <= 0.13 && Math.abs(ny - p.ny) <= 0.065);
+        if (overlaps) continue;
+        placed.push({{
+          row: r,
+          x: xv,
+          y: yv,
+          nx,
+          ny,
+          label: shortLabel(r.name),
+          textposition: edgeTextPos(nx, placed.length),
+        }});
+      }}
+      return placed;
+    }}
+
     function titleObj(text) {{
       return {{ text, x: 0, y: 0.96, xanchor: "left", yanchor: "top" }};
     }}
@@ -265,7 +414,8 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
 
     function renderTradeoff(divId, noteId, rows, xKey, xLabel, title, scale, includeZero, isCostChart = true, opts = {{}}) {{
       const search = (opts.search || "").trim().toLowerCase();
-      const showParetoLabels = opts.paretoLabels !== false;
+      const labelMode = opts.labelMode || "auto";
+      const tokens = opts.tokens || themeTokens("dark");
       const customNote = opts.customNote || null;
       const matches = r => !search || r.name.toLowerCase().includes(search) || r.creator.toLowerCase().includes(search);
       const pointOpacity = list => search ? list.map(r => matches(r) ? 0.95 : 0.16) : 0.86;
@@ -280,6 +430,14 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
       const mainRows = isCostChart ? posRows : candidateRows;
       const speedRows = mainRows.filter(r => r.output_tps !== null && r.output_tps !== undefined);
       const noSpeedRows = mainRows.filter(r => r.output_tps === null || r.output_tps === undefined);
+
+      const plottedXs = candidateRows.map(plotX).filter(v => v !== null && v !== undefined && (scale !== "log" || v > 0));
+      const plottedYs = candidateRows.map(r => r.intelligence_index);
+      const xMinPlot = plottedXs.length ? Math.min(...plottedXs) : 0.01;
+      const xMaxPlot = plottedXs.length ? Math.max(...plottedXs) : 1;
+      const yMinPlot = plottedYs.length ? Math.min(...plottedYs) : 0;
+      const yMaxPlot = plottedYs.length ? Math.max(...plottedYs) : 100;
+      const bounds = {{ xMin: xMinPlot, xMax: xMaxPlot, yMin: yMinPlot, yMax: yMaxPlot, plotX }};
 
       if (noteId) {{
         const noteEl = document.getElementById(noteId);
@@ -305,10 +463,10 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
             size: 10,
             opacity: pointOpacity(speedRows),
             color: speedRows.map(r => r.output_tps),
-            colorscale: "Plasma",
+            colorscale: tokens.plasma,
             showscale: true,
             colorbar: {{ title: "tok/s" }},
-            line: {{ width: 1, color: "rgba(226, 232, 240, 0.45)" }},
+            line: {{ width: 1, color: tokens.markerStroke }},
           }},
         }},
       ];
@@ -324,9 +482,9 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
           marker: {{
             size: 10,
             symbol: "circle-open",
-            color: "#94a3b8",
+            color: tokens.noSpeed,
             opacity: pointOpacity(noSpeedRows),
-            line: {{ width: 1.5, color: "#94a3b8" }},
+            line: {{ width: 1.5, color: tokens.noSpeed }},
           }},
         }});
       }}
@@ -342,42 +500,129 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
           marker: {{
             size: 11,
             symbol: "diamond",
-            color: "#22d3ee",
+            color: tokens.zeroMarker,
             opacity: pointOpacity(zeroRows),
-            line: {{ width: 1, color: "#0f172a" }},
+            line: {{ width: 1, color: tokens.zeroStroke }},
           }},
         }});
       }}
+      const isParetoLabeled = labelMode === "pareto";
       traces.push({{
         type: "scatter",
-        mode: showParetoLabels ? "lines+markers+text" : "lines+markers",
+        mode: isParetoLabeled ? "lines+markers+text" : "lines+markers",
         name: "Pareto Frontier",
         x: frontier.map(plotX),
         y: frontier.map(r => r.intelligence_index),
-        text: showParetoLabels ? frontier.map(r => r.name) : frontier.map(r => `<b>Pareto:</b> ${{escHtml(r.name)}}`),
-        textposition: showParetoLabels ? frontier.map((_, i) => (i % 2 === 0 ? "top center" : "bottom center")) : undefined,
-        textfont: showParetoLabels ? {{ size: 10, color: "#fdba74" }} : undefined,
+        text: isParetoLabeled ? frontier.map(r => shortLabel(r.name)) : frontier.map(r => `<b>Pareto:</b> ${{escHtml(r.name)}}`),
+        textposition: isParetoLabeled ? frontier.map((r, i) => edgeTextPos(normCoord(plotX(r), xMinPlot, xMaxPlot, scale === "log"), i)) : undefined,
+        textfont: isParetoLabeled ? {{ size: 10, color: tokens.paretoLabel }} : undefined,
         hovertext: frontier.map(r => `<b>Pareto:</b> ${{escHtml(r.name)}}`),
         hovertemplate: "%{{hovertext}}<extra></extra>",
-        line: {{ color: "#f97316", width: 2, dash: "dash" }},
-        marker: {{ size: 7, color: "#f97316" }},
+        line: {{ color: tokens.paretoLine, width: 2, dash: "dash" }},
+        marker: {{ size: 7, color: tokens.paretoLine }},
       }});
-      const xaxisCfg = {{ title: xLabel, type: scale, gridcolor: GRID_COLOR }};
-      if (scale === "log") {{
-        xaxisCfg.dtick = 1;
-        if (isCostChart) xaxisCfg.tickprefix = "$";
-        else xaxisCfg.ticksuffix = "s";
+      if (labelMode === "auto") {{
+        const autoCandidates = [];
+        const seenIds = new Set();
+        if (search) {{
+          const searchHits = candidateRows.filter(matches).sort((a, b) => b.intelligence_index - a.intelligence_index);
+          for (const r of searchHits) {{
+            if (!seenIds.has(r.id)) {{ seenIds.add(r.id); autoCandidates.push(r); }}
+          }}
+        }}
+        const frontierTopDown = [...frontier].sort((a, b) => b.intelligence_index - a.intelligence_index);
+        for (const r of frontierTopDown) {{
+          if (!seenIds.has(r.id)) {{ seenIds.add(r.id); autoCandidates.push(r); }}
+        }}
+        const placed = placeLabels(autoCandidates, xKey, "intelligence_index", scale, bounds);
+        if (placed.length > 0) {{
+          traces.push({{
+            type: "scatter",
+            mode: "text",
+            name: "Labels",
+            showlegend: false,
+            hoverinfo: "skip",
+            x: placed.map(p => p.x),
+            y: placed.map(p => p.y),
+            text: placed.map(p => p.label),
+            textposition: placed.map(p => p.textposition),
+            textfont: {{ size: 10, color: tokens.paretoLabel }},
+          }});
+        }}
+      }}
+      const xaxisCfg = {{ title: xLabel, type: scale, gridcolor: tokens.grid }};
+      if (scale === "log" && plottedXs.length > 0) {{
+        const ticks = buildLogTicks(xMinPlot, xMaxPlot, isCostChart);
+        if (ticks.tickvals.length > 0) {{
+          xaxisCfg.tickmode = "array";
+          xaxisCfg.tickvals = ticks.tickvals;
+          xaxisCfg.ticktext = ticks.ticktext;
+        }}
+        xaxisCfg.range = [Math.log10(xMinPlot) - 0.08, Math.log10(xMaxPlot) + 0.14];
+      }} else if (scale === "linear" && plottedXs.length > 0) {{
+        const span = xMaxPlot - xMinPlot;
+        xaxisCfg.range = span > 0 ? [xMinPlot - 0.05 * span, xMaxPlot * 1.15] : [xMinPlot - 0.1, xMaxPlot * 1.15 + 0.1];
+      }}
+      const shapes = [];
+      const annotations = [];
+      if (candidateRows.length >= 4) {{
+        const xForMed = scale === "log" ? posRows.map(r => r[xKey]) : plottedXs;
+        const medX = median(xForMed);
+        const medY = median(plottedYs);
+        const ySpan = Math.max(1, yMaxPlot - yMinPlot);
+        const yCut = Math.min(Math.max(35, medY), yMaxPlot - ySpan * 0.08);
+        if (medX !== null && medX > xMinPlot && yCut < yMaxPlot) {{
+          shapes.push({{
+            type: "rect",
+            xref: "x",
+            yref: "y",
+            x0: xMinPlot,
+            x1: medX,
+            y0: yCut,
+            y1: yMaxPlot,
+            fillcolor: tokens.sweetSpotFill,
+            line: {{ width: 1, dash: "dot", color: tokens.sweetSpotBorder }},
+            layer: "below",
+          }});
+          if (tokens.isLight) {{
+            shapes.push({{
+              type: "rect",
+              xref: "x",
+              yref: "y",
+              x0: medX,
+              x1: xMaxPlot,
+              y0: yMinPlot,
+              y1: yCut,
+              fillcolor: "rgba(148, 163, 184, 0.06)",
+              line: {{ width: 0 }},
+              layer: "below",
+            }});
+          }}
+          annotations.push({{
+            xref: "x",
+            yref: "y",
+            x: xMinPlot,
+            y: yMaxPlot,
+            xanchor: "left",
+            yanchor: "top",
+            text: "Sweet Spot",
+            showarrow: false,
+            font: {{ size: 11, color: tokens.sweetSpotText }},
+          }});
+        }}
       }}
       Plotly.newPlot(divId, traces, {{
-        ...BASE_LAYOUT,
+        ...baseLayout(tokens),
         title: titleObj(title),
         xaxis: xaxisCfg,
-        yaxis: {{ title: "Intelligence Index", gridcolor: GRID_COLOR }},
+        yaxis: {{ title: "Intelligence Index", gridcolor: tokens.grid }},
+        shapes,
+        annotations,
         legend: {{ orientation: "h", x: 0, y: 1.02, xanchor: "left", yanchor: "bottom" }},
       }}, {{ responsive: true }});
     }}
 
-    function renderCapabilities(rows) {{
+    function renderCapabilities(rows, tokens) {{
       const caps = PAYLOAD.capabilities;
       const scored = rows
         .map(r => {{
@@ -394,17 +639,17 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
         x: caps.map(c => c.label),
         y: scored.map(s => capLabels.get(s.row.id)),
         z: scored.map(s => caps.map(c => s.row[c.key])),
-        colorscale: "YlGnBu",
+        colorscale: tokens.capColorscale,
         hoverongaps: false,
       }}], {{
-        ...BASE_LAYOUT,
+        ...baseLayout(tokens),
         title: titleObj("6-Domain Capability Indexes (Top 25 Models)"),
         margin: {{ l: 24, r: 28, t: 84, b: 80 }},
         yaxis: {{ automargin: true }},
       }}, {{ responsive: true }});
     }}
 
-    function renderTimeline(rows) {{
+    function renderTimeline(rows, tokens) {{
       const valid = rows
         .filter(r => r.release_date && r.intelligence_index !== null)
         .sort((a, b) => a.release_date.localeCompare(b.release_date) || (a.intelligence_index - b.intelligence_index) || a.name.localeCompare(b.name));
@@ -448,18 +693,18 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
         name: "Cumulative Frontier",
         x: frontier.map(r => r.release_date),
         y: frontier.map(r => r.intelligence_index),
-        line: {{ shape: "hv", color: "#f97316", width: 2 }},
+        line: {{ shape: "hv", color: tokens.paretoLine, width: 2 }},
       }});
       Plotly.newPlot("chart-timeline", traces, {{
-        ...BASE_LAYOUT,
+        ...baseLayout(tokens),
         title: titleObj("Intelligence Frontier Over Time"),
-        xaxis: {{ title: "Release Date", gridcolor: GRID_COLOR }},
-        yaxis: {{ title: "Intelligence Index", gridcolor: GRID_COLOR }},
+        xaxis: {{ title: "Release Date", gridcolor: tokens.grid }},
+        yaxis: {{ title: "Intelligence Index", gridcolor: tokens.grid }},
         legend: {{ orientation: "h", x: 0, y: 1.02, xanchor: "left", yanchor: "bottom" }},
       }}, {{ responsive: true }});
     }}
 
-    function renderLatencyAndCache(rows) {{
+    function renderLatencyAndCache(rows, tokens) {{
       const waitTop = rows
         .filter(r => r.ttft_s !== null && r.thinking_wait_s !== null && r.thinking_wait_s > 0)
         .sort((a, b) => (b.thinking_wait_s - a.thinking_wait_s) || (b.ttfat_s - a.ttfat_s))
@@ -505,13 +750,13 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
         }},
       ];
       Plotly.newPlot("chart-latency-cache", traces, {{
-        ...BASE_LAYOUT,
+        ...baseLayout(tokens),
         barmode: "stack",
         title: titleObj("Thinking Wait Breakdown (Top 15 Thinking Wait) & Prompt-Cache Discount %"),
         margin: {{ l: 24, r: 28, t: 88, b: 52 }},
-        xaxis: {{ domain: [0, 1], anchor: "y", title: "Seconds", gridcolor: GRID_COLOR }},
+        xaxis: {{ domain: [0, 1], anchor: "y", title: "Seconds", gridcolor: tokens.grid }},
         yaxis: {{ domain: [0.56, 1], anchor: "x", automargin: true }},
-        xaxis2: {{ domain: [0, 1], anchor: "y2", title: "Cache Discount (%)", gridcolor: GRID_COLOR }},
+        xaxis2: {{ domain: [0, 1], anchor: "y2", title: "Cache Discount (%)", gridcolor: tokens.grid }},
         yaxis2: {{ domain: [0, 0.42], anchor: "x2", automargin: true }},
         legend: {{ orientation: "h", x: 0, y: 1.02, xanchor: "left", yanchor: "bottom" }},
       }}, {{ responsive: true }});
@@ -532,13 +777,20 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
         const minDate = document.getElementById("date-filter").value;
         const scale = document.getElementById("scale-filter").value;
         const includeZero = document.getElementById("zero-filter").checked;
-        const paretoLabels = document.getElementById("pareto-labels").checked;
+        const labelMode = document.getElementById("label-mode").value;
         const search = document.getElementById("search-filter").value;
         const waitMetric = document.getElementById("wait-metric").value;
+        const minII = Number(document.getElementById("min-ii-filter").value) || 0;
+        const theme = document.getElementById("theme-toggle").value || "dark";
+        if (document.documentElement && document.documentElement.setAttribute) {{
+          document.documentElement.setAttribute("data-theme", theme);
+        }}
+        const tokens = themeTokens(theme);
         const filtered = PAYLOAD.rows
           .filter(r => {{
             if (creator !== "__ALL__" && r.creator !== creator) return false;
             if (minDate && (!r.release_date || r.release_date < minDate)) return false;
+            if (minII > 0 && (r.intelligence_index === null || r.intelligence_index < minII)) return false;
             return true;
           }})
           .map(r => ({{
@@ -555,7 +807,7 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
         document.getElementById("summary-meta").textContent =
           `II v${{PAYLOAD.intelligence_index_version}} · ${{chart1Plottable}} plotted (Chart 1) · ${{filtered.length}}/${{PAYLOAD.rows.length}} models · synced ${{PAYLOAD.synced_at}}`;
 
-        const tradeOpts = {{ search, paretoLabels }};
+        const tradeOpts = {{ search, labelMode, tokens }};
         renderTradeoff("chart-cost", "note-cost", filtered, "cost_per_task", "Cost per Task (USD)", "Intelligence Index vs. Cost per Task vs. Output Speed", scale, includeZero, true, tradeOpts);
 
         const isEst500 = waitMetric === "est_500_tok_s";
@@ -569,12 +821,12 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
         renderTradeoff("chart-wait", "note-wait", filtered, waitMetric, waitXLabel, waitTitle, scale, includeZero, false, {{ ...tradeOpts, customNote: waitNote }});
 
         renderTradeoff("chart-blended", "note-blended", filtered, "blended_price_3_to_1", "Blended 3:1 Price ($ / 1M tokens)", "Intelligence Index vs. Blended 3:1 Price vs. Output Speed", scale, includeZero, true, tradeOpts);
-        renderCapabilities(filtered);
-        renderTimeline(filtered);
-        renderLatencyAndCache(filtered);
+        renderCapabilities(filtered, tokens);
+        renderTimeline(filtered, tokens);
+        renderLatencyAndCache(filtered, tokens);
       }};
 
-      for (const id of ["creator-filter", "date-filter", "scale-filter", "zero-filter", "pareto-labels", "wait-metric"]) {{
+      for (const id of ["creator-filter", "date-filter", "scale-filter", "zero-filter", "label-mode", "wait-metric", "min-ii-filter", "theme-toggle"]) {{
         document.getElementById(id).addEventListener("change", redraw);
       }}
       document.getElementById("search-filter").addEventListener("input", redraw);
@@ -583,9 +835,11 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
         document.getElementById("date-filter").value = "";
         document.getElementById("scale-filter").value = "log";
         document.getElementById("zero-filter").checked = true;
-        document.getElementById("pareto-labels").checked = true;
+        document.getElementById("label-mode").value = "auto";
         document.getElementById("search-filter").value = "";
         document.getElementById("wait-metric").value = "ttfat_s";
+        document.getElementById("min-ii-filter").value = "0";
+        document.getElementById("theme-toggle").value = "dark";
         redraw();
       }});
       redraw();

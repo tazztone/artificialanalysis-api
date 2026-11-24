@@ -1,5 +1,6 @@
 import io
 import json
+import math
 import os
 import re
 import shutil
@@ -284,9 +285,11 @@ class ChartTests(unittest.TestCase):
         *,
         scale="log",
         include_zero=True,
-        pareto_labels=True,
+        label_mode="auto",
         search_filter="",
         wait_metric="ttfat_s",
+        min_ii="0",
+        theme="dark",
     ):
         from build_charts import render_html
 
@@ -327,14 +330,20 @@ els["scale-filter"] = mkEl("scale-filter");
 els["scale-filter"].value = {json.dumps(scale)};
 els["zero-filter"] = mkEl("zero-filter");
 els["zero-filter"].checked = {json.dumps(include_zero)};
-els["pareto-labels"] = mkEl("pareto-labels");
-els["pareto-labels"].checked = {json.dumps(pareto_labels)};
+els["label-mode"] = mkEl("label-mode");
+els["label-mode"].value = {json.dumps(label_mode)};
 els["search-filter"] = mkEl("search-filter");
 els["search-filter"].value = {json.dumps(search_filter)};
 els["wait-metric"] = mkEl("wait-metric");
 els["wait-metric"].value = {json.dumps(wait_metric)};
+els["min-ii-filter"] = mkEl("min-ii-filter");
+els["min-ii-filter"].value = {json.dumps(min_ii)};
+els["theme-toggle"] = mkEl("theme-toggle");
+els["theme-toggle"].value = {json.dumps(theme)};
 const PLOTS = {{}};
+const docAttrs = {{}};
 global.document = {{
+  documentElement: {{ setAttribute(k, v) {{ docAttrs[k] = v; }} }},
   getElementById(id) {{ return els[id] || mkEl(id); }},
   createElement() {{ return {{ value: "", textContent: "" }}; }},
 }};
@@ -344,6 +353,7 @@ global.Plotly = {{
 {js}
 console.log(JSON.stringify({{
   plots: PLOTS,
+  doc_attrs: docAttrs,
   summary_meta: els["summary-meta"].textContent,
   notes: {{
     cost: els["note-cost"].textContent,
@@ -484,7 +494,10 @@ console.log(JSON.stringify({{
         res = self._run_chart_js(models + [no_speed])
         traces = res["plots"]["chart-cost"]["traces"]
         main_trace = [t for t in traces if t.get("name") == "Models"][0]
-        self.assertEqual(main_trace["marker"]["colorscale"], "Plasma")
+        self.assertEqual(
+            main_trace["marker"]["colorscale"],
+            [[0, "#0d0887"], [0.25, "#7e03a8"], [0.5, "#cc4778"], [0.75, "#f89540"], [1, "#f0f921"]],
+        )
         self.assertEqual(main_trace["marker"]["size"], 10)
         self.assertAlmostEqual(main_trace["marker"]["opacity"], 0.86)
         self.assertEqual(main_trace["marker"]["line"]["color"], "rgba(226, 232, 240, 0.45)")
@@ -495,17 +508,27 @@ console.log(JSON.stringify({{
         self.assertEqual(no_speed_trace[0]["x"], [0.5])
         self.assertEqual(no_speed_trace[0]["y"], [28.0])
 
-    def test_pareto_labels_toggle(self):
+    def test_label_mode_select(self):
         models = self._sample_models()
-        res_on = self._run_chart_js(models, pareto_labels=True)
-        pareto_on = [t for t in res_on["plots"]["chart-cost"]["traces"] if "Pareto" in t.get("name", "")][0]
+        res_auto = self._run_chart_js(models, label_mode="auto")
+        traces_auto = res_auto["plots"]["chart-cost"]["traces"]
+        label_traces_auto = [t for t in traces_auto if t.get("mode") == "text"]
+        pareto_auto = [t for t in traces_auto if "Pareto" in t.get("name", "")][0]
+        self.assertTrue(
+            len(label_traces_auto) == 1 or pareto_auto["mode"] == "lines+markers+text"
+        )
+
+        res_pareto = self._run_chart_js(models, label_mode="pareto")
+        pareto_on = [t for t in res_pareto["plots"]["chart-cost"]["traces"] if "Pareto" in t.get("name", "")][0]
         self.assertEqual(pareto_on["mode"], "lines+markers+text")
         self.assertTrue(pareto_on.get("text"))
         self.assertTrue(pareto_on.get("textposition"))
 
-        res_off = self._run_chart_js(models, pareto_labels=False)
-        pareto_off = [t for t in res_off["plots"]["chart-cost"]["traces"] if "Pareto" in t.get("name", "")][0]
+        res_off = self._run_chart_js(models, label_mode="off")
+        traces_off = res_off["plots"]["chart-cost"]["traces"]
+        pareto_off = [t for t in traces_off if "Pareto" in t.get("name", "")][0]
         self.assertEqual(pareto_off["mode"], "lines+markers")
+        self.assertEqual([t for t in traces_off if t.get("mode") == "text"], [])
 
     def test_search_filter_dims_non_matching_markers(self):
         models = self._sample_models()
@@ -553,12 +576,14 @@ console.log(JSON.stringify({{
         self.assertEqual(cost_layout["title"]["x"], 0)
         self.assertAlmostEqual(cost_layout["title"]["y"], 0.96)
         self.assertGreaterEqual(cost_layout["margin"]["t"], 76)
-        self.assertEqual(cost_layout["xaxis"]["dtick"], 1)
-        self.assertEqual(cost_layout["xaxis"]["tickprefix"], "$")
+        self.assertEqual(cost_layout["xaxis"]["tickmode"], "array")
+        self.assertTrue(cost_layout["xaxis"]["tickvals"])
+        self.assertTrue(all(t.startswith("$") for t in cost_layout["xaxis"]["ticktext"]))
         self.assertEqual(cost_layout["xaxis"]["gridcolor"], "rgba(148,163,184,0.16)")
 
         wait_layout = res["plots"]["chart-wait"]["layout"]
-        self.assertEqual(wait_layout["xaxis"]["ticksuffix"], "s")
+        self.assertEqual(wait_layout["xaxis"]["tickmode"], "array")
+        self.assertTrue(all(t.endswith("s") for t in wait_layout["xaxis"]["ticktext"]))
 
         cap_layout = res["plots"]["chart-capabilities"]["layout"]
         self.assertTrue(cap_layout["yaxis"]["automargin"])
@@ -581,6 +606,9 @@ console.log(JSON.stringify({{
             )
             html = out.read_text(encoding="utf-8")
             self.assertIn("Include $0 models (cost charts)", html)
+            self.assertIn('id="label-mode"', html)
+            self.assertIn('id="min-ii-filter"', html)
+            self.assertIn('id="theme-toggle"', html)
             self.assertIn('id="chart-capabilities" class="chart" style="height:620px;"', html)
             self.assertIn('id="chart-latency-cache" class="chart" style="height:820px;"', html)
 
@@ -600,7 +628,7 @@ console.log(JSON.stringify({{
                 "mean_time_to_first_answer_token_seconds": 1.0,
             },
         }
-        res = self._run_chart_js([xss_model], pareto_labels=False)
+        res = self._run_chart_js([xss_model], label_mode="off")
         traces = res["plots"]["chart-cost"]["traces"]
         main_trace = [t for t in traces if t.get("name") == "Models"][0]
         tip = main_trace["text"][0]
@@ -693,6 +721,133 @@ console.log(JSON.stringify({{
                 self.assertTrue((Path(tmp) / "dist" / "charts.html").exists())
             finally:
                 os.chdir(old_cwd)
+
+    def _make_model(self, mid, name, ii, cost_task, ttfat=2.0, tps=60.0):
+        return {
+            "id": mid,
+            "name": name,
+            "slug": mid,
+            "release_date": "2026-09-15",
+            "model_creator": {"id": "c1", "name": "Acme"},
+            "evaluations": {"artificial_analysis_intelligence_index": ii},
+            "artificial_analysis_intelligence_index_cost": {
+                "total_cost": cost_task * 100,
+                "cost_per_task": {"total_cost": cost_task},
+            },
+            "pricing": {"price_1m_input_tokens": 1.0, "price_1m_output_tokens": 2.0},
+            "performance_v3": {
+                "mean_output_tokens_per_second": tps,
+                "mean_time_to_first_token_seconds": 0.5,
+                "mean_time_to_first_answer_token_seconds": ttfat,
+            },
+        }
+
+    def test_build_log_ticks_spacing_and_formatting(self):
+        from build_charts import render_html
+
+        if not shutil.which("node"):
+            self.skipTest("node not available")
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / "charts.html"
+            render_html(
+                {
+                    "synced_at": "2026-11-24T15:00:00+00:00",
+                    "tier": "free",
+                    "intelligence_index_version": 5,
+                    "count": 0,
+                    "data": [],
+                },
+                out_path=out,
+            )
+            html = out.read_text(encoding="utf-8")
+        js = re.findall(r"<script>(.*?)</script>", html, re.S)[-1]
+        # Extract buildLogTicks and shortLabel without running init()
+        fn_code = js.split("function init()")[0]
+        script = f"""
+global.document = {{
+  documentElement: {{ setAttribute() {{}} }},
+  getElementById() {{ return {{ textContent: '{{"rows":[],"capabilities":[],"intelligence_index_version":5,"synced_at":""}}' }}; }},
+}};
+{fn_code}
+const costTicks = buildLogTicks(0.01, 100, true);
+const timeTicks = buildLogTicks(0.2, 50, false);
+console.log(JSON.stringify({{ costTicks, timeTicks }}));
+"""
+        proc = subprocess.run(["node", "-e", script], capture_output=True, text=True, check=True)
+        out = json.loads(proc.stdout)
+        cvals = out["costTicks"]["tickvals"]
+        ctext = out["costTicks"]["ticktext"]
+        self.assertGreaterEqual(len(cvals), 4)
+        self.assertTrue(all(t.startswith("$") for t in ctext))
+        for a, b in zip(cvals, cvals[1:]):
+            self.assertGreaterEqual(math.log10(b) - math.log10(a), 0.259)
+        ttext = out["timeTicks"]["ticktext"]
+        self.assertTrue(all(t.endswith("s") for t in ttext))
+
+    def test_short_label_and_place_labels_no_overlap_and_edge_flip(self):
+        models = [
+            self._make_model("m1", "Claude Fable 5.2 (Max, Default Fallback)", 55.0, 10.0),
+            self._make_model("m2", "Close Overlap Model", 54.5, 10.2),
+            self._make_model("m3", "Left Edge Model", 15.0, 0.05),
+            self._make_model("m4", "Mid Pareto Model", 40.0, 1.0),
+        ]
+        res = self._run_chart_js(models, scale="log", label_mode="auto")
+        cost_plot = res["plots"]["chart-cost"]
+        traces = cost_plot["traces"]
+        label_traces = [t for t in traces if t.get("mode") == "text"]
+        self.assertEqual(len(label_traces), 1)
+        texts = label_traces[0]["text"]
+        positions = label_traces[0]["textposition"]
+        self.assertIn("Claude Fable 5.2 (Max)", texts)
+        self.assertNotIn("Claude Fable 5.2 (Max, Default Fallback)", texts)
+        # m1 and m2 are nearly identical in (cost, II) so only one should be placed
+        self.assertNotIn("Close Overlap Model", texts)
+        # Rightmost point m1 should flip to "top left"
+        m1_idx = texts.index("Claude Fable 5.2 (Max)")
+        self.assertEqual(positions[m1_idx], "top left")
+        # Right-side log X-axis range padding >= log10(10.2) + 0.14
+        x_range = cost_plot["layout"]["xaxis"]["range"]
+        self.assertGreaterEqual(x_range[1], math.log10(10.2) + 0.139)
+
+    def test_min_ii_filter_and_sweet_spot_quadrant(self):
+        models = [
+            self._make_model("m1", "Low II", 15.0, 0.1),
+            self._make_model("m2", "Mid II", 30.0, 0.5),
+            self._make_model("m3", "High II Cheap", 45.0, 0.8),
+            self._make_model("m4", "High II Expensive", 55.0, 5.0),
+        ]
+        res_all = self._run_chart_js(models, min_ii="0")
+        shapes = res_all["plots"]["chart-cost"]["layout"].get("shapes", [])
+        self.assertGreaterEqual(len(shapes), 1)
+        self.assertEqual(shapes[0]["type"], "rect")
+        annotations = res_all["plots"]["chart-cost"]["layout"].get("annotations", [])
+        self.assertTrue(any("Sweet Spot" in a.get("text", "") for a in annotations))
+
+        res_35 = self._run_chart_js(models, min_ii="35")
+        main_y = [t for t in res_35["plots"]["chart-cost"]["traces"] if t.get("name") == "Models"][0]["y"]
+        self.assertEqual(sorted(main_y), [45.0, 55.0])
+
+    def test_theme_toggle_light_drives_tokens_and_plasma_light(self):
+        models = self._sample_models()
+        res = self._run_chart_js(models, theme="light")
+        self.assertEqual(res["doc_attrs"].get("data-theme"), "light")
+        cost_plot = res["plots"]["chart-cost"]
+        main_trace = [t for t in cost_plot["traces"] if t.get("name") == "Models"][0]
+        self.assertEqual(
+            main_trace["marker"]["colorscale"],
+            [[0, "#2e1065"], [0.33, "#9d174d"], [0.66, "#ea580c"], [1, "#ca8a04"]],
+        )
+        for cid in (
+            "chart-cost",
+            "chart-wait",
+            "chart-blended",
+            "chart-capabilities",
+            "chart-timeline",
+            "chart-latency-cache",
+        ):
+            layout = res["plots"][cid]["layout"]
+            self.assertEqual(layout["plot_bgcolor"], "#ffffff")
+            self.assertEqual(layout["font"]["color"], "#0f172a")
 
 
 if __name__ == "__main__":
