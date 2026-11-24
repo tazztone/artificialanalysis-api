@@ -874,7 +874,7 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
       return [...searchList, ...frontierList, ...restList];
     }}
 
-    const FAMILY_LABEL_RINGS = [26, 54, 90];
+    const FAMILY_LABEL_RINGS = [24, 46, 68];
     const FAMILY_LABEL_ANGLES = [
       -Math.PI / 2,
       -3 * Math.PI / 4,
@@ -895,7 +895,20 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
       const getX = bounds.plotX || (r => r[xKey]);
       const plotW = opts.plotW || 1120;
       const plotH = opts.plotH || 400;
-      const maxLabels = opts.maxLabels || 36;
+      const maxLabels = opts.maxLabels || 30;
+      const toNormX = v => {{
+        if (bounds.xRange && bounds.xRange[1] !== bounds.xRange[0]) {{
+          const xv = isLog ? Math.log10(v) : v;
+          return (xv - bounds.xRange[0]) / (bounds.xRange[1] - bounds.xRange[0]);
+        }}
+        return normCoord(v, bounds.xMin, bounds.xMax, isLog);
+      }};
+      const toNormY = v => {{
+        if (bounds.yRange && bounds.yRange[1] !== bounds.yRange[0]) {{
+          return (v - bounds.yRange[0]) / (bounds.yRange[1] - bounds.yRange[0]);
+        }}
+        return normCoord(v, bounds.yMin, bounds.yMax, false);
+      }};
       const pts = [];
       for (const p of (allPoints || [])) {{
         const pxVal = getX(p);
@@ -903,8 +916,8 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
         if (pxVal === null || pxVal === undefined || pyVal === null || pyVal === undefined) continue;
         if (isLog && pxVal <= 0) continue;
         pts.push({{
-          px: normCoord(pxVal, bounds.xMin, bounds.xMax, isLog) * plotW,
-          py: (1 - normCoord(pyVal, bounds.yMin, bounds.yMax, false)) * plotH,
+          px: toNormX(pxVal) * plotW,
+          py: (1 - toNormY(pyVal)) * plotH,
         }});
       }}
       const placed = [];
@@ -913,8 +926,8 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
       for (const grp of (familyGroups || [])) {{
         if (placed.length >= maxLabels) break;
         const label = grp.label;
-        const w = Math.min(200, 18 + label.length * 6.4);
-        const h = 18;
+        const w = Math.min(210, 22 + label.length * 6.8);
+        const h = 24;
         let best = null;
         for (let anchorIdx = 0; anchorIdx < grp.anchors.length; anchorIdx++) {{
           const r = grp.anchors[anchorIdx];
@@ -922,8 +935,8 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
           const yv = r[yKey];
           if (xv === null || xv === undefined || yv === null || yv === undefined) continue;
           if (isLog && xv <= 0) continue;
-          const nx = normCoord(xv, bounds.xMin, bounds.xMax, isLog);
-          const ny = normCoord(yv, bounds.yMin, bounds.yMax, false);
+          const nx = toNormX(xv);
+          const ny = toNormY(yv);
           const dotPx = nx * plotW;
           const dotPy = (1 - ny) * plotH;
           const angles = nx > 0.78
@@ -944,9 +957,9 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
               const y0 = yanchor === "top" ? tipY : (yanchor === "bottom" ? tipY - h : tipY - h / 2);
               const x1 = x0 + w;
               const y1 = y0 + h;
-              if (x0 < -20 || x1 > plotW + 32 || y0 < -36 || y1 > plotH + 36) continue;
+              if (x0 < -6 || x1 > plotW + 6 || y0 < -4 || y1 > plotH + 4) continue;
               const box = {{ x0, x1, y0, y1 }};
-              const hitsBox = placedBoxes.some(b => !(x1 < b.x0 - 4 || x0 > b.x1 + 4 || y1 < b.y0 - 4 || y0 > b.y1 + 4));
+              const hitsBox = placedBoxes.some(b => !(x1 < b.x0 - 6 || x0 > b.x1 + 6 || y1 < b.y0 - 6 || y0 > b.y1 + 6));
               if (hitsBox) continue;
               const hitsSegBox = placedBoxes.some(b => segIntersectsBox(dotPx, dotPy, tipX, tipY, b, 2)) ||
                                  placedSegs.some(s => segIntersectsBox(s.x0, s.y0, s.x1, s.y1, box, 2));
@@ -1608,7 +1621,10 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
           linesByCreator.get(grp).push({{ family: items[0].family, items }});
           familyEndpoints.push(items[items.length - 1].row);
         }}
-        for (const [grp, segs] of linesByCreator.entries()) {{
+        const orderedLineGroups = [...topCreators, "Other"];
+        for (const grp of orderedLineGroups) {{
+          const segs = linesByCreator.get(grp);
+          if (!segs) continue;
           const xs = [];
           const ys = [];
           segs.forEach((seg, idx) => {{
@@ -1623,7 +1639,7 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
             mode: "lines",
             name: colorMode !== "creator" ? grp : (segs.length === 1 ? `${{grp}} · ${{segs[0].family}}` : `${{grp}} · Reasoning families`),
             legendgroup: grp,
-            legendrank: 20,
+            legendrank: grp === "Other" ? 30 : 20,
             x: xs,
             y: ys,
             line: {{ color: familyColorMap.get(grp), width: 1.5 }},
@@ -1642,8 +1658,9 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
           if (!byGroup.has(grp)) byGroup.set(grp, []);
           byGroup.get(grp).push(r);
         }}
-        for (const [grp, items] of byGroup.entries()) {{
-          if (items.length === 0) continue;
+        for (const grp of [...topCreators, "Other"]) {{
+          const items = byGroup.get(grp);
+          if (!items || items.length === 0) continue;
           const baseOp = pointOpacity(items);
           const traceIdx = traces.length;
           traces.push({{
@@ -1651,6 +1668,7 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
             mode: "markers",
             name: grp,
             legendgroup: grp,
+            legendrank: grp === "Other" ? 30 : 20,
             x: items.map(plotX),
             y: items.map(r => r.intelligence_index),
             customdata: items.map(makeCustomData),
@@ -1736,14 +1754,59 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
           scatterTraces.push({{ traceIdx: zIdx, baseOpacity: zOp, points: zeroRows.map(makePointMeta) }});
         }}
       }}
+      const xaxisCfg = {{ title: xLabel, type: scale, gridcolor: tokens.grid }};
+      if (scale === "log" && plottedXs.length > 0) {{
+        const posMinPlot = posRows.length > 0 ? Math.min(...posRows.map(r => r[xKey])) : xMinPlot;
+        const ticks = buildLogTicks(zeroRows.length > 0 ? posMinPlot : xMinPlot, xMaxPlot, isCostChart);
+        if (isCostChart && zeroRows.length > 0) {{
+          if (ticks.tickvals.length === 0 || (Math.log10(ticks.tickvals[0]) - Math.log10(logFloor)) >= 0.22) {{
+            ticks.tickvals.unshift(logFloor);
+            ticks.ticktext.unshift("$0");
+          }}
+        }}
+        if (ticks.tickvals.length > 0) {{
+          xaxisCfg.tickmode = "array";
+          xaxisCfg.tickvals = ticks.tickvals;
+          xaxisCfg.ticktext = ticks.ticktext;
+        }}
+        xaxisCfg.range = [Math.log10(xMinPlot) - 0.08, Math.log10(xMaxPlot) + 0.14];
+      }} else if (scale === "linear" && plottedXs.length > 0) {{
+        const span = xMaxPlot - xMinPlot;
+        xaxisCfg.range = span > 0 ? [xMinPlot - 0.05 * span, xMaxPlot * 1.15] : [xMinPlot - 0.1, xMaxPlot * 1.15 + 0.1];
+      }}
+      const yaxisCfg = {{ title: "Intelligence Index", gridcolor: tokens.grid }};
+      if (plottedYs.length > 0) {{
+        const ySpan = Math.max(1, yMaxPlot - yMinPlot);
+        yaxisCfg.range = [yMinPlot - 0.06 * ySpan, yMaxPlot + 0.08 * ySpan];
+      }}
+      if (xaxisCfg.range) bounds.xRange = xaxisCfg.range;
+      if (yaxisCfg.range) bounds.yRange = yaxisCfg.range;
+
+      const legendItemCount = traces.filter(t => t.showlegend !== false).length;
+      const layoutBase = baseLayout(tokens);
+      const marginT = (colorMode === "creator" || showFamilyLines) ? (legendItemCount > 6 ? 116 : 98) : 84;
+      layoutBase.margin = {{ ...layoutBase.margin, t: marginT }};
+      const gdEl = typeof document !== "undefined" && typeof document.getElementById === "function" ? document.getElementById(divId) : null;
+      const containerW = (gdEl && gdEl.clientWidth > 200) ? gdEl.clientWidth : 1120;
+      const containerH = (gdEl && gdEl.clientHeight > 200) ? gdEl.clientHeight : 540;
+      const estPlotW = Math.max(360, containerW - 64 - (colorMode === "speed" ? 105 : 28));
+      const estPlotH = Math.max(240, containerH - marginT - 56);
+
       const placedLabelFamilies = [];
       const annotations = [];
       if (labelMode === "auto") {{
         const familyGroups = buildFamilyLabelCandidates(candidateRows, frontierIdSet, search, matches, plotX);
-        const placed = placeFamilyLabels(familyGroups, xKey, "intelligence_index", scale, bounds, candidateRows);
+        const placed = placeFamilyLabels(familyGroups, xKey, "intelligence_index", scale, bounds, candidateRows, {{
+          plotW: estPlotW,
+          plotH: estPlotH,
+          maxLabels: familyGroups.length > 35 ? 28 : 30,
+        }});
         for (const p of placed) {{
           const grp = topCreators.includes(p.creator) ? p.creator : "Other";
-          const cColor = familyColorMap.get(grp) || tokens.paretoLabel;
+          const isOther = grp === "Other";
+          const cColor = isOther
+            ? (tokens.isLight ? "#94a3b8" : "#475569")
+            : (familyColorMap.get(grp) || tokens.paretoLabel);
           annotations.push({{
             xref: "x",
             yref: "y",
@@ -1765,32 +1828,12 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
             bordercolor: cColor,
             borderwidth: 1,
             borderpad: 2,
-            font: {{ size: 10, color: tokens.text }},
+            font: {{ size: 10, color: isOther ? tokens.muted : tokens.text }},
             captureevents: false,
             name: p.familyKey,
           }});
           placedLabelFamilies.push(p.familyKey);
         }}
-      }}
-      const xaxisCfg = {{ title: xLabel, type: scale, gridcolor: tokens.grid }};
-      if (scale === "log" && plottedXs.length > 0) {{
-        const posMinPlot = posRows.length > 0 ? Math.min(...posRows.map(r => r[xKey])) : xMinPlot;
-        const ticks = buildLogTicks(zeroRows.length > 0 ? posMinPlot : xMinPlot, xMaxPlot, isCostChart);
-        if (isCostChart && zeroRows.length > 0) {{
-          if (ticks.tickvals.length === 0 || (Math.log10(ticks.tickvals[0]) - Math.log10(logFloor)) >= 0.22) {{
-            ticks.tickvals.unshift(logFloor);
-            ticks.ticktext.unshift("$0");
-          }}
-        }}
-        if (ticks.tickvals.length > 0) {{
-          xaxisCfg.tickmode = "array";
-          xaxisCfg.tickvals = ticks.tickvals;
-          xaxisCfg.ticktext = ticks.ticktext;
-        }}
-        xaxisCfg.range = [Math.log10(xMinPlot) - 0.08, Math.log10(xMaxPlot) + 0.14];
-      }} else if (scale === "linear" && plottedXs.length > 0) {{
-        const span = xMaxPlot - xMinPlot;
-        xaxisCfg.range = span > 0 ? [xMinPlot - 0.05 * span, xMaxPlot * 1.15] : [xMinPlot - 0.1, xMaxPlot * 1.15 + 0.1];
       }}
       const shapes = [];
       const images = candidateRows.length >= 4 ? buildSweetSpotImages(tokens) : [];
@@ -1833,15 +1876,11 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
         marker: {{ size: 13, symbol: "circle-open", color: hoverLineColor, line: {{ width: 2, color: hoverLineColor }} }},
       }});
       const hoverState = {{ hoverLineTraceIdx: traces.length - 1, scatterTraces, hoverLineColor, haloColor: tokens.plotBg, labelFamilies: placedLabelFamilies }};
-      const layoutBase = baseLayout(tokens);
-      if (colorMode === "creator" || showFamilyLines) {{
-        layoutBase.margin = {{ ...layoutBase.margin, t: 96 }};
-      }}
       plotChart(divId, traces, {{
         ...layoutBase,
         title: titleObj(title),
         xaxis: xaxisCfg,
-        yaxis: {{ title: "Intelligence Index", gridcolor: tokens.grid }},
+        yaxis: yaxisCfg,
         shapes,
         images,
         annotations,

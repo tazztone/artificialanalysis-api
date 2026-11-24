@@ -2843,6 +2843,87 @@ console.log(JSON.stringify({{
         self.assertEqual(out["gSweetOp"], "")
         self.assertTrue(all(ty < cy for ty, cy in zip(out["textYs"], out["circleYs"])))
 
+    def test_polish_phase5_exact_bounds_legend_order_and_other_hierarchy(self):
+        from build_charts import render_html
+
+        if not shutil.which("node"):
+            self.skipTest("node not available")
+        models = []
+        # Include 7+ labs + an "Other" lab (listed first in input order!) so legend wraps and "Other" must be sorted last
+        labs = ["SmallLab", "OpenAI", "Anthropic", "Google", "Meta", "Kimi", "Alibaba", "SpaceXAI", "DeepSeek", "Z AI"]
+        for i, lab in enumerate(labs):
+            m_low = self._make_model(f"{i}-l", f"{lab} Model (Low)", 25.0 + i * 3.0, 0.1 + i * 0.2)
+            m_low["model_creator"] = {"id": f"c{i}", "name": lab}
+            m_hi = self._make_model(f"{i}-h", f"{lab} Model (High)", 35.0 + i * 3.0, 0.3 + i * 0.4)
+            m_hi["model_creator"] = {"id": f"c{i}", "name": lab}
+            models.extend([m_low, m_hi])
+        res = self._run_chart_js(models, color_mode="speed", show_family_lines=True, label_mode="auto", theme="dark")
+        c1 = res["plots"]["chart-cost"]
+        legend_lines = [t for t in c1["traces"] if t.get("mode") == "lines" and t.get("showlegend") is True]
+        self.assertEqual(legend_lines[-1]["name"], "Other")
+        self.assertEqual(legend_lines[-1]["legendrank"], 30)
+        self.assertTrue(all(t["legendrank"] == 20 for t in legend_lines[:-1]))
+        self.assertGreaterEqual(c1["layout"]["margin"]["t"], 112)
+        y_range = c1["layout"]["yaxis"].get("range")
+        self.assertIsInstance(y_range, list)
+        self.assertLess(y_range[0], 25.0)
+        self.assertGreater(y_range[1], 62.0)
+
+        anns = [a for a in c1["layout"]["annotations"] if a.get("showarrow") is True]
+        other_ann = next(a for a in anns if a["text"] == "SmallLab Model")
+        self.assertEqual(other_ann["bordercolor"], "#475569")
+        self.assertEqual(other_ann["arrowcolor"], "#475569")
+
+        # Also verify real dataset invariants when cached data/language_models.json exists
+        real_data = Path("data/language_models.json")
+        if real_data.exists():
+            payload = json.loads(real_data.read_text(encoding="utf-8"))
+            with tempfile.TemporaryDirectory() as tmp:
+                out_path = Path(tmp) / "charts.html"
+                render_html(payload, out_path=out_path)
+                html_text = out_path.read_text(encoding="utf-8")
+            data_json = re.search(r'<script id="aa-data" type="application/json">(.*?)</script>', html_text, re.S).group(1).replace("<\\/", "</")
+            js = re.findall(r"<script>(.*?)</script>", html_text, re.S)[-1]
+            for preset, min_placed in [("big3", 19), ("__NONE__", 24)]:
+                script = f"""
+const DATA_TEXT = {json.dumps(data_json)};
+const els = {{}};
+function mkNode(tag) {{
+  const cls = new Set();
+  return {{
+    tagName: tag, value: "", textContent: "", innerHTML: "", className: "", style: {{}}, attrs: {{}}, children: [], listeners: {{}},
+    classList: {{ toggle(c,f) {{ if (f) cls.add(c); else cls.delete(c); }}, contains(c) {{ return cls.has(c); }} }},
+    setAttribute(k, v) {{ this.attrs[k] = String(v); }}, getAttribute(k) {{ return this.attrs[k]; }},
+    appendChild(c) {{ this.children.push(c); return c; }}, replaceChildren(...cs) {{ this.children = cs; }},
+    addEventListener(ev, fn) {{ (this.listeners[ev] = this.listeners[ev] || []).push(fn); }},
+  }};
+}}
+function mkEl(id) {{ return els[id] = els[id] || Object.assign(mkNode("div"), {{ id, checked: true, hidden: false, clientWidth: 1120, clientHeight: 540, on() {{}}, removeAllListeners() {{}} }}); }}
+els["aa-data"] = {{ textContent: DATA_TEXT }};
+for (const id of ["creator-filter","date-filter","scale-filter","zero-filter","label-mode","search-filter","wait-metric","min-ii-filter","color-mode","theme-toggle","preset-filter","exclude-models","show-family-lines"]) mkEl(id);
+els["creator-filter"].value = "__ALL__";
+els["scale-filter"].value = "log";
+els["label-mode"].value = "auto";
+els["wait-metric"].value = "ttfat_s";
+els["min-ii-filter"].value = "0";
+els["color-mode"].value = "speed";
+els["theme-toggle"].value = "dark";
+els["preset-filter"].value = "{preset}";
+els["show-family-lines"].checked = true;
+const PLOTS = {{}};
+global.document = {{ documentElement: {{ setAttribute() {{}} }}, getElementById(id) {{ return els[id] || mkEl(id); }}, createElement(t) {{ return mkNode(t); }}, createTextNode() {{ return mkNode("#text"); }} }};
+global.Plotly = {{ react(id, traces, layout) {{ PLOTS[id] = {{ traces, layout }}; }}, newPlot(id, traces, layout) {{ PLOTS[id] = {{ traces, layout }}; }} }};
+{js}
+const p1 = PLOTS["chart-cost"];
+const placedCount = p1.layout.annotations.filter(a => a.showarrow).length;
+const lineNames = p1.traces.filter(t => t.mode === "lines" && t.showlegend).map(t => t.name);
+console.log(JSON.stringify({{ placedCount, lineNames }}));
+"""
+                real_out = json.loads(subprocess.run(["node"], input=script, capture_output=True, text=True, check=True).stdout)
+                self.assertGreaterEqual(real_out["placedCount"], min_placed)
+                if "Other" in real_out["lineNames"]:
+                    self.assertEqual(real_out["lineNames"][-1], "Other")
+
 
 if __name__ == "__main__":
     unittest.main()
