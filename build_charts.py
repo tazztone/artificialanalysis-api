@@ -964,7 +964,7 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
         showlegend: false,
         hoverinfo: "skip",
         line: {{ color: hoverLineColor, width: 2.5 }},
-        marker: {{ size: 6, color: hoverLineColor }},
+        marker: {{ size: 13, symbol: "circle-open", color: hoverLineColor, line: {{ width: 2, color: hoverLineColor }} }},
       }});
       const hoverState = {{ hoverLineTraceIdx: traces.length - 1, scatterTraces }};
       const layoutBase = baseLayout(tokens);
