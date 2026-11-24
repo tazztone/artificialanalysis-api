@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import json
 import os
+import tempfile
 import urllib.error
 import urllib.request
 from datetime import datetime, timezone
@@ -23,7 +24,10 @@ def load_api_key(env_path: Path = Path(".env")) -> str:
             if not line or line.startswith("#") or "=" not in line:
                 continue
             key, value = line.split("=", 1)
-            if key.strip() != "AA_API_KEY":
+            key_name = key.strip()
+            if key_name.startswith("export "):
+                key_name = key_name[7:].strip()
+            if key_name != "AA_API_KEY":
                 continue
             value = value.strip()
             if value and value[0] in ('"', "'"):
@@ -61,6 +65,8 @@ def fetch_page(
         retry_after = exc.headers.get("Retry-After") if exc.headers else None
         retry_msg = f" (Retry-After: {retry_after}s)" if retry_after else ""
         raise RuntimeError(f"HTTP {exc.code} on page {page}{retry_msg}: {detail}") from exc
+    except (urllib.error.URLError, TimeoutError, json.JSONDecodeError) as exc:
+        raise RuntimeError(f"Request/parse error on page {page}: {exc}") from exc
 
 
 def sync_language_models(
@@ -78,16 +84,18 @@ def sync_language_models(
 
     while page <= max_pages:
         payload, _headers = fetch_fn(api_key, page)
+        if not isinstance(payload, dict):
+            raise RuntimeError(f"Invalid API response on page {page}: expected JSON object")
         tier = payload.get("tier", tier)
         ii_version = payload.get("intelligence_index_version", ii_version)
-        for item in payload.get("data", []):
+        for item in (payload.get("data") or []):
             model_id = item.get("id")
             if model_id and model_id not in models_by_id:
                 models_by_id[model_id] = item
         pagination = payload.get("pagination") or {}
         total_pages = pagination.get("total_pages")
-        if isinstance(total_pages, int) and total_pages > 0:
-            max_pages = total_pages + 5
+        if isinstance(total_pages, int) and not isinstance(total_pages, bool) and total_pages > 0:
+            max_pages = min(total_pages + 5, 50)
         has_more = bool(pagination.get("has_more"))
         if not has_more:
             break
@@ -106,9 +114,21 @@ def sync_language_models(
     }
 
     out_path.parent.mkdir(parents=True, exist_ok=True)
-    tmp_path = out_path.with_suffix(".tmp")
-    tmp_path.write_text(json.dumps(record, indent=2), encoding="utf-8")
-    os.replace(tmp_path, out_path)
+    tmp_name = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="w", encoding="utf-8", dir=out_path.parent, delete=False, suffix=".tmp"
+        ) as tmp_file:
+            tmp_file.write(json.dumps(record, indent=2))
+            tmp_name = tmp_file.name
+        os.replace(tmp_name, out_path)
+    except Exception:
+        if tmp_name is not None:
+            try:
+                os.unlink(tmp_name)
+            except OSError:
+                pass
+        raise
     return record
 
 

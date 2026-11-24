@@ -1612,6 +1612,83 @@ console.log(JSON.stringify({{
         self.assertTrue(len(hres["ticksTiny"]) >= 1)
         self.assertEqual(hres["umapSize"], 2)
 
+    def test_phase4_sync_and_build_hardening(self):
+        import io
+        import urllib.error
+        from unittest.mock import patch
+        from sync import load_api_key, fetch_page, sync_language_models
+        from build_charts import render_html
+
+        # 1. export AA_API_KEY=... in .env
+        with tempfile.TemporaryDirectory() as tmp:
+            env_file = Path(tmp) / ".env"
+            env_file.write_text('export AA_API_KEY="exp-key-123" # comment\n', encoding="utf-8")
+            with patch.dict(os.environ, {}, clear=True):
+                self.assertEqual(load_api_key(env_file), "exp-key-123")
+
+        # 2. URLError and JSONDecodeError context in fetch_page
+        def url_err_opener(req, timeout=20):
+            raise urllib.error.URLError("dns failed")
+
+        with self.assertRaises(RuntimeError) as ctx1:
+            fetch_page("k", 3, opener=url_err_opener)
+        self.assertIn("page 3", str(ctx1.exception))
+
+        class BadJsonResp:
+            headers = {}
+            def __enter__(self): return self
+            def __exit__(self, *a): return False
+            def read(self): return b"{not-json"
+
+        with self.assertRaises(RuntimeError) as ctx2:
+            fetch_page("k", 4, opener=lambda req, timeout=20: BadJsonResp())
+        self.assertIn("page 4", str(ctx2.exception))
+
+        # 3. "data": null and total_pages=True / huge total_pages cap
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / "lm.json"
+            rec = sync_language_models(
+                "k",
+                out_path=out,
+                fetch_fn=lambda k, p: ({"data": None, "pagination": {"total_pages": True, "has_more": False}}, {}),
+            )
+            self.assertEqual(rec["count"], 0)
+
+            # huge total_pages=1000 capped at 50
+            pages_called = []
+            def huge_fetch(k, p):
+                pages_called.append(p)
+                return ({"data": [], "pagination": {"total_pages": 1000, "has_more": True}}, {})
+
+            with self.assertRaises(RuntimeError) as ctx3:
+                sync_language_models("k", out_path=out, fetch_fn=huge_fetch)
+            self.assertIn("max_pages=50", str(ctx3.exception))
+            self.assertEqual(len(pages_called), 50)
+
+        # 4. Temp-file cleanup on os.replace failure
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / "lm.json"
+            with patch("sync.os.replace", side_effect=OSError("disk full")):
+                with self.assertRaises(OSError):
+                    sync_language_models("k", out_path=out, fetch_fn=lambda k, p: ({"data": [], "pagination": {"has_more": False}}, {}))
+            self.assertEqual(list(Path(tmp).glob("*.tmp")), [])
+
+        # 5. NaN / Inf sanitization and "data": null in render_html
+        m_nan = self._make_model("n1", "NaN Model", float("nan"), float("inf"))
+        with tempfile.TemporaryDirectory() as tmp:
+            html_out = Path(tmp) / "charts.html"
+            render_html({"data": None}, out_path=html_out)
+            render_html({"data": [m_nan]}, out_path=html_out)
+            html_text = html_out.read_text(encoding="utf-8")
+            aa_data_json = re.search(
+                r'<script id="aa-data" type="application/json">(.*?)</script>',
+                html_text,
+                re.S,
+            ).group(1)
+            parsed_aa = json.loads(aa_data_json)
+            self.assertIsNone(parsed_aa["rows"][0]["intelligence_index"])
+            self.assertIsNone(parsed_aa["rows"][0]["cost_per_task"])
+
 
 
 if __name__ == "__main__":

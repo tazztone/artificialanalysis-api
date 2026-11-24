@@ -5,6 +5,9 @@ from __future__ import annotations
 
 import html
 import json
+import math
+import os
+import tempfile
 from pathlib import Path
 
 CAPABILITY_FIELDS = (
@@ -102,9 +105,20 @@ def compute_pareto_frontier(points: list[dict], x_key: str, y_key: str) -> list[
     return frontier
 
 
+def _sanitize_non_finite(obj):
+    """Recursively replace non-finite floats (NaN/Inf) with None for valid JSON."""
+    if isinstance(obj, float):
+        return obj if math.isfinite(obj) else None
+    if isinstance(obj, dict):
+        return {k: _sanitize_non_finite(v) for k, v in obj.items()}
+    if isinstance(obj, list):
+        return [_sanitize_non_finite(v) for v in obj]
+    return obj
+
+
 def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Path:
     """Render self-contained interactive Plotly HTML dashboard from cached payload."""
-    rows = extract_chart_rows(payload.get("data", []))
+    rows = _sanitize_non_finite(extract_chart_rows(payload.get("data") or []))
     cap_meta = [{"key": f"cap_{k}", "label": lbl} for k, _, lbl in CAPABILITY_FIELDS]
     data_blob = {
         "synced_at": payload.get("synced_at", "unknown"),
@@ -1500,7 +1514,21 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
 </html>
 """
     out_path.parent.mkdir(parents=True, exist_ok=True)
-    out_path.write_text(html_doc, encoding="utf-8")
+    tmp_name = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="w", encoding="utf-8", dir=out_path.parent, delete=False, suffix=".tmp"
+        ) as tmp_file:
+            tmp_file.write(html_doc)
+            tmp_name = tmp_file.name
+        os.replace(tmp_name, out_path)
+    except Exception:
+        if tmp_name is not None:
+            try:
+                os.unlink(tmp_name)
+            except OSError:
+                pass
+        raise
     return out_path
 
 
@@ -1510,7 +1538,7 @@ def main() -> int:
         raise SystemExit(f"Missing {in_path}. Run `python3 sync.py` first.")
     payload = json.loads(in_path.read_text(encoding="utf-8"))
     out_path = render_html(payload)
-    print(f"Generated {out_path} ({len(payload.get('data', []))} models)")
+    print(f"Generated {out_path} ({len(payload.get('data') or [])} models)")
     return 0
 
 
