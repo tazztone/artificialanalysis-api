@@ -112,5 +112,134 @@ class SyncTests(unittest.TestCase):
         self.assertIn("3600", str(ctx.exception))
 
 
+class ChartTests(unittest.TestCase):
+    def _sample_models(self):
+        return [
+            {
+                "id": "zero-model",
+                "name": "Zero Cost Model",
+                "slug": "zero-cost-model",
+                "release_date": None,
+                "model_creator": None,
+                "evaluations": {
+                    "artificial_analysis_intelligence_index": 20.0,
+                    "artificial_analysis_finance_and_accounting_index": None,
+                    "artificial_analysis_strategy_and_ops_index": None,
+                    "artificial_analysis_legal_index": None,
+                    "artificial_analysis_healthcare_and_medical_index": None,
+                    "artificial_analysis_engineering_index": None,
+                    "artificial_analysis_economics_index": None,
+                },
+                "artificial_analysis_intelligence_index_cost": {
+                    "total_cost": 0,
+                    "cost_per_task": {"total_cost": 0},
+                },
+                "pricing": {
+                    "price_1m_input_tokens": 0,
+                    "price_1m_output_tokens": 0,
+                    "price_1m_cache_hit_tokens": 0,
+                    "price_1m_cache_write_tokens": None,
+                },
+                "performance_v3": None,
+            },
+            {
+                "id": "paid-model",
+                "name": "Paid Model",
+                "slug": "paid-model",
+                "release_date": "2026-09-28",
+                "model_creator": {"id": "c1", "name": "Acme"},
+                "evaluations": {
+                    "artificial_analysis_intelligence_index": 35.0,
+                    "artificial_analysis_finance_and_accounting_index": 40.0,
+                    "artificial_analysis_strategy_and_ops_index": 42.0,
+                    "artificial_analysis_legal_index": 38.0,
+                    "artificial_analysis_healthcare_and_medical_index": 36.0,
+                    "artificial_analysis_engineering_index": 44.0,
+                    "artificial_analysis_economics_index": 39.0,
+                },
+                "artificial_analysis_intelligence_index_cost": {
+                    "total_cost": 500.0,
+                    "cost_per_task": {"total_cost": 1.25},
+                },
+                "pricing": {
+                    "price_1m_input_tokens": 2.0,
+                    "price_1m_output_tokens": 10.0,
+                    "price_1m_cache_hit_tokens": 0.5,
+                    "price_1m_cache_write_tokens": 2.5,
+                },
+                "performance_v3": {
+                    "mean_output_tokens_per_second": 90.0,
+                    "mean_time_to_first_token_seconds": 1.5,
+                    "mean_time_to_first_answer_token_seconds": 6.5,
+                },
+            },
+        ]
+
+    def test_extract_chart_rows_handles_nulls_and_zero_cost(self):
+        from build_charts import extract_chart_rows
+
+        rows = extract_chart_rows(self._sample_models())
+        self.assertEqual(len(rows), 2)
+
+        zero = rows[0]
+        self.assertEqual(zero["creator"], "Unknown")
+        self.assertIsNone(zero["release_date"])
+        self.assertEqual(zero["cost_per_task"], 0)
+        self.assertEqual(zero["blended_price_3_to_1"], 0)
+        self.assertIsNone(zero["cache_discount_pct"])
+        self.assertIsNone(zero["output_tps"])
+        self.assertIsNone(zero["ttft_s"])
+        self.assertIsNone(zero["ttfat_s"])
+        self.assertIsNone(zero["thinking_wait_s"])
+
+        paid = rows[1]
+        self.assertEqual(paid["creator"], "Acme")
+        self.assertEqual(paid["blended_price_3_to_1"], 4.0)
+        self.assertEqual(paid["thinking_wait_s"], 5.0)
+        self.assertEqual(paid["cache_discount_pct"], 75.0)
+
+    def test_compute_pareto_frontier_minimizes_x_maximizes_y_with_ties(self):
+        from build_charts import compute_pareto_frontier
+
+        pts = [
+            {"name": "null-x", "x": None, "y": 99},
+            {"name": "neg-x", "x": -1.0, "y": 99},
+            {"name": "free", "x": 0.0, "y": 15.0},
+            {"name": "tie-low", "x": 1.0, "y": 20.0},
+            {"name": "tie-high", "x": 1.0, "y": 30.0},
+            {"name": "dominated", "x": 2.0, "y": 25.0},
+            {"name": "best", "x": 2.0, "y": 40.0},
+        ]
+        frontier = compute_pareto_frontier(pts, "x", "y")
+        self.assertEqual([p["name"] for p in frontier], ["free", "tie-high", "best"])
+
+    def test_render_html_emits_six_charts_and_attribution(self):
+        from build_charts import render_html
+
+        payload = {
+            "synced_at": "2026-11-24T15:00:00+00:00",
+            "tier": "free",
+            "intelligence_index_version": 5,
+            "count": 2,
+            "data": self._sample_models(),
+        }
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / "dist" / "charts.html"
+            written = render_html(payload, out_path=out)
+            self.assertEqual(written, out)
+            html = out.read_text(encoding="utf-8")
+            self.assertIn("plotly-2.35.2.min.js", html)
+            self.assertIn("https://artificialanalysis.ai/", html)
+            for chart_id in (
+                "chart-cost",
+                "chart-wait",
+                "chart-blended",
+                "chart-capabilities",
+                "chart-timeline",
+                "chart-latency-cache",
+            ):
+                self.assertIn(chart_id, html)
+
+
 if __name__ == "__main__":
     unittest.main()
