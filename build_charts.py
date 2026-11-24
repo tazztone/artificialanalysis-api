@@ -176,6 +176,10 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
     .card-note {{ font-size:0.8rem; color:var(--muted); margin:4px 0 8px; }}
     .chart {{ width:100%; height:480px; }}
     .hover-inspector {{ min-height:44px; box-sizing:border-box; padding:6px 10px; margin:0 0 6px; font-size:0.78rem; line-height:1.35; color:var(--muted); border:1px dashed var(--border); border-radius:6px; overflow:hidden; }}
+    .hover-inspector.is-pinned {{ border-style:solid; border-color:var(--accent); color:var(--text); }}
+    .inspector-actions {{ display:flex; flex-wrap:wrap; gap:6px; margin-top:6px; }}
+    .inspector-btn {{ background:var(--btn-bg); color:var(--btn-text); border:1px solid var(--border); border-radius:5px; padding:2px 8px; cursor:pointer; font-size:0.75rem; }}
+    .inspector-btn:hover {{ border-color:var(--accent); }}
     .hover-inspector b {{ color:var(--text, inherit); }}
     #exclude-models {{ min-width:240px; }}
     footer {{ padding:16px 24px 28px; text-align:center; font-size:0.85rem; color:var(--muted); border-top:1px solid var(--border); }}
@@ -420,10 +424,40 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
       return parts.join(" · ") + `<br><i>Click to hide model</i>`;
     }}
 
-    function setInspector(divId, datum) {{
+    const pinnedByChart = new Map();
+
+    function setInspector(divId, datum, pinHandlers) {{
       const el = document.getElementById(divId.replace("chart-", "inspector-"));
       if (!el) return;
-      el.innerHTML = datum ? formatInspectorData(datum) : "Hover a point for details.";
+      const activeDatum = datum || pinnedByChart.get(divId) || null;
+      const isPinned = Boolean(!datum && pinnedByChart.has(divId)) || Boolean(pinHandlers);
+      if ("className" in el) {{
+        el.className = isPinned ? "hover-inspector is-pinned" : "hover-inspector";
+      }}
+      if (!activeDatum) {{
+        el.innerHTML = "Hover a point for details.";
+        return;
+      }}
+      el.innerHTML = formatInspectorData(activeDatum);
+      const handlers = pinHandlers || (isPinned ? el.__aaPinHandlers : null);
+      if (isPinned && handlers && typeof document.createElement === "function" && typeof el.appendChild === "function") {{
+        el.__aaPinHandlers = handlers;
+        const bar = document.createElement("div");
+        bar.className = "inspector-actions";
+        const addBtn = (label, fn) => {{
+          const b = document.createElement("button");
+          b.type = "button";
+          b.className = "inspector-btn";
+          b.textContent = label;
+          if (b.addEventListener) b.addEventListener("click", fn);
+          if (bar.appendChild) bar.appendChild(b);
+        }};
+        addBtn(`Hide ${{activeDatum.name}}`, () => handlers.onHide(activeDatum));
+        if (activeDatum.creator) addBtn(`Only ${{activeDatum.creator}}`, () => handlers.onOnlyCreator(activeDatum));
+        addBtn("Search family", () => handlers.onSearchFamily(activeDatum));
+        addBtn("Unpin", () => handlers.onUnpin());
+        el.appendChild(bar);
+      }}
     }}
 
     function formatSyncTime(iso) {{
@@ -912,7 +946,7 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
         const pt = ev && ev.points && ev.points[0];
         const datum = pt && pt.customdata;
         if (datum && typeof gd.__aaOnModelClick === "function") {{
-          gd.__aaOnModelClick(datum);
+          gd.__aaOnModelClick(datum, divId);
         }}
       }});
     }}
@@ -1202,6 +1236,18 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
           showarrow: false,
           font: {{ size: 11, color: tokens.sweetSpotText }},
         }});
+      }} else if (candidateRows.length === 0) {{
+        annotations.push({{
+          xref: "paper",
+          yref: "paper",
+          x: 0.5,
+          y: 0.5,
+          xanchor: "center",
+          yanchor: "middle",
+          text: "No models match current filters",
+          showarrow: false,
+          font: {{ size: 14, color: tokens.muted }},
+        }});
       }}
       const hoverLineColor = tokens.isLight ? "#0f172a" : "#f8fafc";
       traces.push({{
@@ -1246,6 +1292,17 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
         .slice(0, 25)
         .reverse();
       const capLabels = uniqueLabelMap(scored.map(s => s.row));
+      const capAnnotations = scored.length === 0 ? [{{
+        xref: "paper",
+        yref: "paper",
+        x: 0.5,
+        y: 0.5,
+        xanchor: "center",
+        yanchor: "middle",
+        text: "No models match current filters",
+        showarrow: false,
+        font: {{ size: 14, color: tokens.muted }},
+      }}] : [];
       Plotly.newPlot("chart-capabilities", [{{
         type: "heatmap",
         x: caps.map(c => c.label),
@@ -1258,10 +1315,13 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
         title: titleObj("6-Domain Capability Indexes (Top 25 Models)"),
         margin: {{ l: 24, r: 28, t: 84, b: 80 }},
         yaxis: {{ automargin: true }},
+        annotations: capAnnotations,
       }}, {{ responsive: true }});
     }}
 
-    function renderTimeline(rows, tokens, onModelClick) {{
+    function renderTimeline(rows, tokens, onModelClick, opts = {{}}) {{
+      const search = (opts.search || "").trim().toLowerCase();
+      const matches = r => !search || r.name.toLowerCase().includes(search) || r.creator.toLowerCase().includes(search);
       const valid = rows
         .filter(r => r.release_date && r.intelligence_index !== null && r.intelligence_index !== undefined)
         .sort((a, b) => a.release_date.localeCompare(b.release_date) || (a.intelligence_index - b.intelligence_index) || a.name.localeCompare(b.name));
@@ -1287,7 +1347,12 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
           ttfat_s: r.ttfat_s, ttft_s: r.ttft_s,
         }})),
         hoverinfo: "none",
-        marker: {{ size: 9, color: colorMap.get(grp), line: {{ width: 1, color: tokens.markerStroke }} }},
+        marker: {{
+          size: 9,
+          color: colorMap.get(grp),
+          opacity: search ? items.map(r => (matches(r) ? 0.95 : 0.16)) : 0.86,
+          line: {{ width: 1, color: tokens.markerStroke }},
+        }},
       }}));
       const maxByDate = new Map();
       for (const r of valid) {{
@@ -1316,12 +1381,24 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
       }});
       const timelineLayout = baseLayout(tokens);
       timelineLayout.margin = {{ ...timelineLayout.margin, t: 96 }};
+      const tlAnnotations = valid.length === 0 ? [{{
+        xref: "paper",
+        yref: "paper",
+        x: 0.5,
+        y: 0.5,
+        xanchor: "center",
+        yanchor: "middle",
+        text: "No models match current filters",
+        showarrow: false,
+        font: {{ size: 14, color: tokens.muted }},
+      }}] : [];
       Plotly.newPlot("chart-timeline", traces, {{
         ...timelineLayout,
         title: titleObj("Intelligence Frontier Over Time"),
         xaxis: {{ title: "Release Date", gridcolor: tokens.grid }},
         yaxis: {{ title: "Intelligence Index", gridcolor: tokens.grid }},
         legend: {{ orientation: "h", x: 0, y: 1.02, xanchor: "left", yanchor: "bottom" }},
+        annotations: tlAnnotations,
       }}, {{ responsive: true }});
       const tgd = document.getElementById("chart-timeline");
       if (tgd && typeof tgd.on === "function") {{
@@ -1339,7 +1416,7 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
           const pt = ev && ev.points && ev.points[0];
           const datum = pt && pt.customdata;
           if (datum && typeof onModelClick === "function") {{
-            onModelClick(datum);
+            onModelClick(datum, "chart-timeline");
           }}
         }});
       }}
@@ -1390,6 +1467,17 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
           yaxis: "y2",
         }},
       ];
+      const lcAnnotations = (waitTop.length === 0 && cacheTop.length === 0) ? [{{
+        xref: "paper",
+        yref: "paper",
+        x: 0.5,
+        y: 0.5,
+        xanchor: "center",
+        yanchor: "middle",
+        text: "No models match current filters",
+        showarrow: false,
+        font: {{ size: 14, color: tokens.muted }},
+      }}] : [];
       Plotly.newPlot("chart-latency-cache", traces, {{
         ...baseLayout(tokens),
         barmode: "stack",
@@ -1400,6 +1488,7 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
         xaxis2: {{ domain: [0, 1], anchor: "y2", title: "Cache Discount (%)", gridcolor: tokens.grid }},
         yaxis2: {{ domain: [0, 0.42], anchor: "x2", automargin: true }},
         legend: {{ orientation: "h", x: 0, y: 1.02, xanchor: "left", yanchor: "bottom" }},
+        annotations: lcAnnotations,
       }}, {{ responsive: true }});
     }}
 
@@ -1512,26 +1601,51 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
         }}
       }};
 
-      const onModelClick = (datum) => {{
-        if (!datum || !datum.name || !lastClickedEl) return;
+      const hideModelByName = (modelName) => {{
+        const existing = parseExcludeTerms(excludeInput ? excludeInput.value : "");
+        if (!existing.includes(modelName.toLowerCase()) && excludeInput) {{
+          const formatted = modelName.includes(",") ? `"${{modelName}}"` : modelName;
+          excludeInput.value = excludeInput.value.trim()
+            ? `${{excludeInput.value.trim()}}, ${{formatted}}`
+            : formatted;
+        }}
+        clearCustomPresetIfSelected();
+        redraw();
+        if (lastClickedEl && lastClickedEl.replaceChildren) lastClickedEl.replaceChildren();
+      }};
+
+      const onModelClick = (datum, divId) => {{
+        if (!datum || !datum.name) return;
         const modelName = datum.name;
-        if (lastClickedEl.replaceChildren && document.createElement) {{
+        if (divId) {{
+          pinnedByChart.set(divId, datum);
+          setInspector(divId, datum, {{
+            onHide: d => hideModelByName(d.name),
+            onOnlyCreator: d => {{
+              if (d.creator && creatorSel) creatorSel.value = d.creator;
+              redraw();
+            }},
+            onSearchFamily: d => {{
+              const searchEl = document.getElementById("search-filter");
+              if (searchEl) {{
+                const pv = parseEffortVariant(d.name);
+                searchEl.value = pv.family || d.name;
+              }}
+              redraw();
+            }},
+            onUnpin: () => {{
+              pinnedByChart.delete(divId);
+              setInspector(divId, null);
+            }},
+          }});
+        }}
+        if (lastClickedEl && lastClickedEl.replaceChildren && document.createElement) {{
           const btn = document.createElement("button");
           btn.type = "button";
           btn.className = "btn-sm";
           btn.textContent = `Hide ${{modelName}}`;
           if (btn.addEventListener) {{
-            btn.addEventListener("click", () => {{
-              const existing = parseExcludeTerms(excludeInput ? excludeInput.value : "");
-              if (!existing.includes(modelName.toLowerCase()) && excludeInput) {{
-                const formatted = modelName.includes(",") ? `"${{modelName}}"` : modelName;
-                excludeInput.value = excludeInput.value.trim()
-                  ? `${{excludeInput.value.trim()}}, ${{formatted}}`
-                  : formatted;
-              }}
-              redraw();
-              if (lastClickedEl.replaceChildren) lastClickedEl.replaceChildren();
-            }});
+            btn.addEventListener("click", () => hideModelByName(modelName));
           }}
           lastClickedEl.replaceChildren(btn);
         }}
@@ -1650,8 +1764,9 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
 
         renderTradeoff("chart-blended", "note-blended", filtered, "blended_price_3_to_1", "Blended 3:1 Price ($ / 1M tokens)", "Intelligence Index vs. Blended 3:1 Price vs. Output Speed", scale, includeZero, true, tradeOpts);
         renderCapabilities(filtered, tokens);
-        renderTimeline(filtered, tokens, onModelClick);
+        renderTimeline(filtered, tokens, onModelClick, {{ search }});
         renderLatencyAndCache(filtered, tokens);
+        pinnedByChart.clear();
         for (const id of ["chart-cost", "chart-wait", "chart-blended", "chart-timeline"]) {{
           setInspector(id, null);
         }}
@@ -1728,6 +1843,23 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
         }});
       }}
       document.getElementById("search-filter").addEventListener("input", redraw);
+      if (typeof document.addEventListener === "function") {{
+        document.addEventListener("keydown", ev => {{
+          if (ev.key === "/") {{
+            const tag = ev.target && ev.target.tagName ? ev.target.tagName.toUpperCase() : "";
+            if (tag !== "INPUT" && tag !== "TEXTAREA" && tag !== "SELECT") {{
+              if (ev.preventDefault) ev.preventDefault();
+              const sEl = document.getElementById("search-filter");
+              if (sEl && typeof sEl.focus === "function") sEl.focus();
+            }}
+          }} else if (ev.key === "Escape") {{
+            pinnedByChart.clear();
+            for (const id of ["chart-cost", "chart-wait", "chart-blended", "chart-timeline"]) {{
+              setInspector(id, null);
+            }}
+          }}
+        }});
+      }}
       document.getElementById("reset-filters").addEventListener("click", () => {{
         creatorSel.value = "__ALL__";
         document.getElementById("date-filter").value = "";
