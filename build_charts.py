@@ -158,6 +158,7 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
     .group-label {{ font-size:0.72rem; text-transform:uppercase; letter-spacing:0.05em; color:var(--muted); font-weight:600; }}
     .controls label {{ display:flex; align-items:center; gap:6px; }}
     select, input[type="date"], input[type="search"], input[type="text"] {{ background:var(--card); color:var(--text); border:1px solid var(--border); border-radius:6px; padding:4px 8px; }}
+    select {{ max-width:195px; }}
     .btn-sm {{ background:var(--btn-bg); color:var(--btn-text); border:0; border-radius:6px; padding:5px 10px; cursor:pointer; font-size:0.82rem; }}
     .btn-sm:disabled {{ opacity:0.45; cursor:not-allowed; }}
     .active-filters-bar {{ background:var(--bg); padding:8px 24px; border-bottom:1px solid var(--border); display:flex; flex-wrap:wrap; gap:8px; align-items:center; font-size:0.8rem; }}
@@ -177,11 +178,11 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
     .card {{ background:var(--card); border:1px solid var(--border); border-radius:10px; padding:14px; scroll-margin-top:46px; }}
     .card-note {{ font-size:0.8rem; color:var(--muted); margin:4px 0 8px; }}
     .chart {{ width:100%; height:540px; }}
-    .hover-inspector {{ display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:6px 12px; min-height:44px; box-sizing:border-box; padding:6px 12px; margin:0 0 8px; font-size:0.78rem; line-height:1.35; color:var(--muted); background:var(--inspector-bg); border:1px solid var(--border); border-radius:8px; overflow:hidden; }}
+    .hover-inspector {{ display:flex; flex-wrap:nowrap; align-items:center; justify-content:space-between; gap:10px; height:62px; box-sizing:border-box; padding:6px 12px; margin:0 0 8px; font-size:0.78rem; line-height:1.35; color:var(--muted); background:var(--inspector-bg); border:1px solid var(--border); border-radius:8px; overflow:hidden; }}
     .hover-inspector.is-pinned {{ border-color:var(--accent); color:var(--text); }}
-    .inspector-text {{ flex:1 1 320px; min-width:0; }}
-    .inspector-actions {{ display:flex; flex-wrap:wrap; gap:6px; margin-top:0; align-items:center; }}
-    .inspector-btn {{ background:var(--btn-bg); color:var(--btn-text); border:1px solid var(--border); border-radius:5px; padding:2px 8px; cursor:pointer; font-size:0.75rem; }}
+    .inspector-text {{ flex:1 1 auto; min-width:0; max-height:48px; overflow:hidden; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; }}
+    .inspector-actions {{ display:flex; flex-wrap:nowrap; flex:0 0 auto; gap:6px; margin-top:0; align-items:center; }}
+    .inspector-btn {{ background:var(--btn-bg); color:var(--btn-text); border:1px solid var(--border); border-radius:5px; padding:2px 8px; cursor:pointer; font-size:0.75rem; white-space:nowrap; }}
     .inspector-btn:hover {{ border-color:var(--accent); }}
     .hover-inspector b {{ color:var(--text, inherit); }}
     .table-header {{ display:flex; flex-wrap:wrap; gap:10px; align-items:center; justify-content:space-between; margin-bottom:10px; }}
@@ -253,9 +254,9 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
           <option value="__NONE__" selected>None</option>
           <option value="top_labs">Top Frontier Labs</option>
           <option value="big3">Big 3 US Labs</option>
-          <option value="challengers">Challenger Labs (Excl. Big 3)</option>
-          <option value="reasoning_only">Reasoning Frontier (Excl. Non-reasoning/Low/Minimal)</option>
-          <option value="paid_frontier">Paid Frontier (Excl. $0 &amp; Non-reasoning)</option>
+          <option value="challengers">Challenger Labs</option>
+          <option value="reasoning_only">Reasoning Frontier</option>
+          <option value="paid_frontier">Paid Frontier</option>
         </select>
       </label>
       <button id="toggle-exclusions" type="button" class="btn-sm">Filter Providers / Models</button>
@@ -491,15 +492,16 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
         el.__aaPinHandlers = handlers;
         const bar = document.createElement("div");
         bar.className = "inspector-actions";
-        const addBtn = (label, fn) => {{
+        const addBtn = (label, fn, title) => {{
           const b = document.createElement("button");
           b.type = "button";
           b.className = "inspector-btn";
           b.textContent = label;
+          if (title) b.title = title;
           if (b.addEventListener) b.addEventListener("click", fn);
           if (bar.appendChild) bar.appendChild(b);
         }};
-        addBtn(`Hide ${{activeDatum.name}}`, () => handlers.onHide(activeDatum));
+        addBtn("Hide model", () => handlers.onHide(activeDatum), `Hide ${{activeDatum.name}}`);
         if (activeDatum.creator) addBtn(`Only ${{activeDatum.creator}}`, () => handlers.onOnlyCreator(activeDatum));
         addBtn("Search family", () => handlers.onSearchFamily(activeDatum));
         addBtn("Unpin", () => handlers.onUnpin());
@@ -1301,14 +1303,20 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
       }}
       if (typeof gd.querySelectorAll === "function") {{
         const labelFamilies = hoverState.labelFamilies || [];
-        const annEls = gd.querySelectorAll(".infolayer .annotation-text-g, .infolayer .annotation-arrow-g");
+        let annEls = gd.querySelectorAll(".infolayer g.annotation, .infolayer .annotation");
+        if (!annEls || annEls.length === 0) {{
+          annEls = gd.querySelectorAll(".infolayer .annotation-text-g, .infolayer .annotation-arrow-g");
+        }}
         for (const annEl of annEls) {{
           if (!annEl || !annEl.style) continue;
-          const idxAttr = annEl.getAttribute ? annEl.getAttribute("data-index") : null;
+          let idxAttr = annEl.getAttribute ? annEl.getAttribute("data-index") : null;
+          if ((idxAttr === null || idxAttr === undefined || idxAttr === "") && annEl.parentNode && annEl.parentNode.getAttribute) {{
+            idxAttr = annEl.parentNode.getAttribute("data-index");
+          }}
           const famAttr = annEl.getAttribute ? annEl.getAttribute("data-family") : null;
           const fam = famAttr || (idxAttr !== null && idxAttr !== undefined && idxAttr !== "" ? labelFamilies[Number(idxAttr)] : undefined);
           if (fam === undefined) continue;
-          annEl.style.opacity = !targetKey ? "" : (fam === targetKey ? "1" : "0.16");
+          annEl.style.opacity = !targetKey ? "" : (fam === targetKey ? "1" : "0.14");
         }}
       }}
       let overlay = scatterLayer.querySelector ? scatterLayer.querySelector(".aa-hover-family-layer") : null;
@@ -1367,8 +1375,8 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
                 overlay.appendChild(circle);
                 if (tag) {{
                   const txt = document.createElementNS(svgNs, "text");
-                  txt.setAttribute("x", (cx + 9).toFixed(1));
-                  txt.setAttribute("y", (cy + 3).toFixed(1));
+                  txt.setAttribute("x", (cx + 8).toFixed(1));
+                  txt.setAttribute("y", (cy < 18 ? cy + 14 : cy - 8).toFixed(1));
                   txt.setAttribute("fill", strokeColor);
                   txt.setAttribute("stroke", haloColor);
                   txt.setAttribute("stroke-width", "2.5");

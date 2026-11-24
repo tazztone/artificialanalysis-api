@@ -2728,13 +2728,120 @@ console.log(JSON.stringify({{
         self.assertTrue(out["maskedLab3"])
         self.assertEqual(out["effortTags"], ["L", "M", "H"])
         self.assertEqual(out["ann0PinnedOp"], "1")
-        self.assertEqual(out["ann1PinnedOp"], "0.16")
+        self.assertEqual(out["ann1PinnedOp"], "0.14")
         self.assertEqual(out["sweetPinnedOp"], "")
         self.assertEqual(out["overlayCountAfterEsc"], 0)
         self.assertEqual(out["ann1AfterEscOp"], "")
         self.assertTrue(out["parsedBased"]["isReasoning"])
         self.assertEqual(out["parsedBased"]["rank"], 3)
         self.assertEqual(out["parsedBased"]["family"], "HyperNova 60B 2605")
+
+    def test_polish_phase4_fixed_inspector_annotation_selector_and_toolbar(self):
+        from build_charts import render_html
+
+        if not shutil.which("node"):
+            self.skipTest("node not available")
+        m1 = self._make_model("o1", "Claude Fable 5.2 (Max, Default Fallback)", 64.6, 26.5)
+        m1["model_creator"] = {"id": "a", "name": "Anthropic"}
+        m2 = self._make_model("o2", "Claude Fable 5.2 (Low)", 53.9, 3.1)
+        m2["model_creator"] = {"id": "a", "name": "Anthropic"}
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / "charts.html"
+            render_html({"synced_at": "x", "tier": "free", "intelligence_index_version": 5, "count": 2, "data": [m1, m2]}, out_path=out)
+            html_text = out.read_text(encoding="utf-8")
+        self.assertIn("height:62px;", html_text)
+        self.assertIn("flex-wrap:nowrap;", html_text)
+        self.assertNotIn("min-height:44px;", html_text)
+        self.assertIn("select { max-width:195px; }", html_text)
+        self.assertIn('<option value="reasoning_only">Reasoning Frontier</option>', html_text)
+
+        data_json = re.search(r'<script id="aa-data" type="application/json">(.*?)</script>', html_text, re.S).group(1).replace("<\\/", "</")
+        js = re.findall(r"<script>(.*?)</script>", html_text, re.S)[-1]
+        script = f"""
+const DATA_TEXT = {json.dumps(data_json)};
+const els = {{}};
+const mkSvgNode = tag => ({{
+  tagName: tag, attrs: {{}}, style: {{ opacity: "" }}, children: [], textContent: "",
+  setAttribute(k, v) {{ this.attrs[k] = String(v); }},
+  getAttribute(k) {{ return k in this.attrs ? this.attrs[k] : null; }},
+  appendChild(c) {{ this.children.push(c); return c; }},
+  replaceChildren(...nodes) {{ this.children = nodes; }},
+  querySelector(sel) {{
+    if (sel === ".aa-hover-family-layer") return this.children.find(c => c.attrs && c.attrs.class === "aa-hover-family-layer") || null;
+    return null;
+  }},
+  querySelectorAll() {{ return []; }},
+}});
+const scatterLayer = mkSvgNode("g");
+const gAnn0 = Object.assign(mkSvgNode("g"), {{ attrs: {{ class: "annotation", "data-index": "0" }} }});
+const gAnn1 = Object.assign(mkSvgNode("g"), {{ attrs: {{ class: "annotation", "data-index": "1" }} }});
+const gSweet = Object.assign(mkSvgNode("g"), {{ attrs: {{ class: "annotation", "data-index": "99" }} }});
+function mkNode(tag) {{
+  return {{
+    tagName: tag, value: "", textContent: "", innerHTML: "", title: "", className: "", style: {{}}, attrs: {{}}, children: [], listeners: {{}},
+    setAttribute(k, v) {{ this.attrs[k] = String(v); }},
+    getAttribute(k) {{ return k in this.attrs ? this.attrs[k] : null; }},
+    appendChild(c) {{ this.children.push(c); return c; }},
+    replaceChildren(...cs) {{ this.children = cs; }},
+    addEventListener(ev, fn) {{ (this.listeners[ev] = this.listeners[ev] || []).push(fn); }},
+  }};
+}}
+function mkEl(id) {{
+  return els[id] = els[id] || Object.assign(mkNode("div"), {{
+    id, checked: true, hidden: false,
+    on(ev, fn) {{ (this.listeners[ev] = this.listeners[ev] || []).push(fn); }},
+    removeAllListeners(ev) {{ if (ev) delete this.listeners[ev]; else this.listeners = {{}}; }},
+    querySelector(sel) {{ return sel === ".scatterlayer" ? scatterLayer : null; }},
+    querySelectorAll(sel) {{ return sel.includes("g.annotation") ? [gAnn0, gAnn1, gSweet] : []; }},
+    _fullLayout: {{ xaxis: {{ d2p: v => v * 20 }}, yaxis: {{ d2p: v => 400 - v * 5 }} }},
+  }});
+}}
+els["aa-data"] = {{ textContent: DATA_TEXT }};
+for (const id of ["creator-filter","date-filter","scale-filter","zero-filter","label-mode","search-filter","wait-metric","min-ii-filter","color-mode","theme-toggle","preset-filter","exclude-models","show-family-lines"]) mkEl(id);
+els["creator-filter"].value = "__ALL__";
+els["scale-filter"].value = "linear";
+els["label-mode"].value = "auto";
+els["wait-metric"].value = "ttfat_s";
+els["min-ii-filter"].value = "0";
+els["color-mode"].value = "speed";
+els["theme-toggle"].value = "dark";
+els["preset-filter"].value = "__NONE__";
+els["show-family-lines"].checked = false;
+const PLOTS = {{}};
+global.document = {{
+  documentElement: {{ setAttribute() {{}} }},
+  getElementById(id) {{ return els[id] || mkEl(id); }},
+  createElement(tag) {{ return mkNode(tag); }},
+  createTextNode(t) {{ return {{ textContent: t }}; }},
+  createElementNS(_ns, tag) {{ return mkSvgNode(tag); }},
+  addEventListener() {{}},
+}};
+global.Plotly = {{ react(id, traces, layout) {{ PLOTS[id] = {{ traces, layout }}; }}, newPlot(id, traces, layout) {{ PLOTS[id] = {{ traces, layout }}; }} }};
+{js}
+const gd = els["chart-cost"];
+const modelsTrace = PLOTS["chart-cost"].traces.find(t => t.name === "Models");
+const datum = modelsTrace.customdata[0];
+gd.__aaHoverState.labelFamilies = [datum.familyKey, "other-fam"];
+gd.listeners.plotly_click[0]({{ points: [{{ customdata: datum }}] }});
+const pinBtns = els["inspector-cost"].children[0].children.map(b => ({{ text: b.textContent, title: b.title }}));
+const circles = scatterLayer.querySelector(".aa-hover-family-layer").children.filter(c => c.tagName === "circle");
+const texts = scatterLayer.querySelector(".aa-hover-family-layer").children.filter(c => c.tagName === "text");
+console.log(JSON.stringify({{
+  pinBtns,
+  gAnn0Op: gAnn0.style.opacity,
+  gAnn1Op: gAnn1.style.opacity,
+  gSweetOp: gSweet.style.opacity,
+  circleYs: circles.map(c => Number(c.attrs.cy)),
+  textYs: texts.map(t => Number(t.attrs.y)),
+}}));
+"""
+        out = json.loads(subprocess.run(["node"], input=script, capture_output=True, text=True, check=True).stdout)
+        self.assertEqual(out["pinBtns"][0]["text"], "Hide model")
+        self.assertIn("Claude Fable 5.2 (Max, Default Fallback)", out["pinBtns"][0]["title"])
+        self.assertEqual(out["gAnn0Op"], "1")
+        self.assertEqual(out["gAnn1Op"], "0.14")
+        self.assertEqual(out["gSweetOp"], "")
+        self.assertTrue(all(ty < cy for ty, cy in zip(out["textYs"], out["circleYs"])))
 
 
 if __name__ == "__main__":
