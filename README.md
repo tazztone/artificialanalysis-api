@@ -36,9 +36,9 @@ python3 build_charts.py
 - **Color mode**: Switch between `Speed (tok/s)` plasma scale and `Creator + Family Lines` (up to 9 creators + reasoning-effort family trajectories). Creators use the official AA frontier company palette (OpenAI, Anthropic, Google, Meta, Kimi, Alibaba, SpaceXAI, DeepSeek, Z AI are always kept, never folded into `Other`); Timeline uses the same colors.
 - **Always show model lines**: Checkbox that draws reasoning-effort connector lines in `Speed` mode too, keeping plasma tok/s dot fills.
 - **Pinned Inspector & Click Actions**: Hovering shows details in a non-obscuring bar; clicking a point in `Cost`, `Wait`, `Blended`, or `Timeline` pins the inspector with inline `Hide`, `Only <creator>`, `Search family`, and `Unpin` buttons (preserved on unhover until `Unpin`, `Esc`, or filter change).
-- **Hover Family Highlighting**: Hovering any model dot in Charts 1–3 highlights its model family, dims unrelated families, and connects its reasoning-effort levels in order.
+- **Hover Family Highlighting**: Hovering any model dot in Charts 1–3 highlights its model family via a direct SVG overlay, dims unrelated families, and connects its reasoning-effort levels in order.
 - **Presets & Exclusions**: Choose built-in presets (`Top Frontier Labs`, `Big 3 US Labs`, `Challenger Labs`, `Reasoning Frontier`, `Paid Frontier`) or open `Filter Providers / Models` for a searchable provider list with model counts, comma-separated model/creator exclusions, and custom presets saved in `localStorage`.
-- **Sortable Comparison Table & CSV Export**: Scrollable filtered model table with sortable columns (nulls sorted last), click-to-search model names, per-row `Hide` buttons, and `Export CSV`.
+- **Sortable Comparison Table & CSV Export**: Scrollable filtered model table (paginated at 100 rows with `Show all` expansion) with sortable columns (nulls sorted last), click-to-search model names, per-row `Hide` buttons, and `Export CSV`.
 - **Labels / Theme & Shortcuts**: Choose `Auto (spaced)` (dot-aware 8-direction collision avoidance), `All Pareto`, or `Off` labels, and `Dark` or `Light (AA)` theme (persisted in `localStorage`). Press `/` to focus Search and `Esc` to unpin inspectors.
 
 ## Tests

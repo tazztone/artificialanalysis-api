@@ -804,7 +804,7 @@ const costTicks = buildLogTicks(0.01, 100, true);
 const timeTicks = buildLogTicks(0.2, 50, false);
 console.log(JSON.stringify({{ costTicks, timeTicks }}));
 """
-        proc = subprocess.run(["node", "-e", script], capture_output=True, text=True, check=True)
+        proc = subprocess.run(["node"], input=script, capture_output=True, text=True, check=True)
         out = json.loads(proc.stdout)
         cvals = out["costTicks"]["tickvals"]
         ctext = out["costTicks"]["ticktext"]
@@ -950,7 +950,7 @@ const samples = [
 ];
 console.log(JSON.stringify(samples.map(s => parseEffortVariant(s))));
 """
-        proc = subprocess.run(["node", "-e", script], capture_output=True, text=True, check=True)
+        proc = subprocess.run(["node"], input=script, capture_output=True, text=True, check=True)
         parsed = json.loads(proc.stdout)
         low, xhigh, max_fb, non_r, r_tag, qwen_date = parsed
         self.assertEqual(low["family"], "Claude Fable 5.2")
@@ -1155,7 +1155,7 @@ const hovered = computeFamilyHoverUpdate(hoverState, {{ familyKey: famA }});
 const unhovered = computeFamilyHoverUpdate(hoverState, null);
 console.log(JSON.stringify({{ hovered, unhovered }}));
 """
-        proc = subprocess.run(["node", "-e", script], capture_output=True, text=True, check=True)
+        proc = subprocess.run(["node"], input=script, capture_output=True, text=True, check=True)
         out = json.loads(proc.stdout)
         h = out["hovered"]
         self.assertEqual(h["traceIndices"], [1, 2])
@@ -1211,7 +1211,7 @@ const empty = formatInspectorData({{ name: "N", creator: "C", release_date: null
   cost_per_task: null, blended_price_3_to_1: null, output_tps: null, ttfat_s: null, ttft_s: null }});
 console.log(JSON.stringify({{ full, empty, none: formatInspectorData(null) }}));
 """
-        proc = subprocess.run(["node", "-e", script], capture_output=True, text=True, check=True)
+        proc = subprocess.run(["node"], input=script, capture_output=True, text=True, check=True)
         o = json.loads(proc.stdout)
         self.assertIn("&lt;b&gt;X&lt;/b&gt;", o["full"])
         self.assertNotIn("<b>X</b>", o["full"])
@@ -1264,7 +1264,7 @@ const reasoningOnly = applyFiltersAndExclusions(rows, {{ preset: "reasoning_only
 const paidFrontier = applyFiltersAndExclusions(rows, {{ preset: "paid_frontier" }}).map(r => r.id);
 console.log(JSON.stringify({{ byProvAndTerm, big3, challengers, reasoningOnly, paidFrontier }}));
 """
-        proc = subprocess.run(["node", "-e", script], capture_output=True, text=True, check=True)
+        proc = subprocess.run(["node"], input=script, capture_output=True, text=True, check=True)
         out = json.loads(proc.stdout)
         self.assertEqual(out["byProvAndTerm"], ["1", "4"])
         self.assertEqual(out["big3"], ["1", "2", "3"])
@@ -1949,12 +1949,294 @@ const ascOrder = sortModelRows(rows, "intelligence_index", "asc").map(r => r.nam
 const csv = buildFilteredCsv(rows);
 console.log(JSON.stringify({{ descOrder, ascOrder, csv }}));
 """
-        proc = subprocess.run(["node", "-e", script], capture_output=True, text=True, check=True)
+        proc = subprocess.run(["node"], input=script, capture_output=True, text=True, check=True)
         out = json.loads(proc.stdout)
         self.assertEqual(out["descOrder"], ["Model High", "Model Low", 'Model, "Quoted"'])
         self.assertEqual(out["ascOrder"], ["Model Low", "Model High", 'Model, "Quoted"'])
         self.assertIn('"Model, ""Quoted"""', out["csv"])
         self.assertTrue(out["csv"].startswith("Model,Creator,Release Date,Intelligence Index,"))
+
+    def test_perf_phase1_svg_hover_overlay_cleanup_and_inspector_copy(self):
+        from build_charts import render_html
+
+        if not shutil.which("node"):
+            self.skipTest("node not available")
+        def mk(mid, name, ii, cost, cname):
+            m = self._make_model(mid, name, ii, cost)
+            m["model_creator"] = {"id": cname.lower(), "name": cname}
+            return m
+        m1 = mk("a1", "Alpha (Low)", 40.0, 0.2, "LabA")
+        m2 = mk("a2", "Alpha (High)", 50.0, 0.5, "LabA")
+        m3 = mk("b1", "Beta (Low)", 45.0, 0.3, "LabB")
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / "charts.html"
+            render_html({"synced_at": "2026-11-24T15:00:00+00:00", "tier": "free", "intelligence_index_version": 5, "count": 3, "data": [m1, m2, m3]}, out_path=out)
+            html_text = out.read_text(encoding="utf-8")
+        self.assertIn("hoverdistance: 14", html_text)
+        data_json = re.search(r'<script id="aa-data" type="application/json">(.*?)</script>', html_text, re.S).group(1).replace("<\\/", "</")
+        js = re.findall(r"<script>(.*?)</script>", html_text, re.S)[-1]
+        script = f"""
+const DATA_TEXT = {json.dumps(data_json)};
+const els = {{}};
+const mkSvgNode = tag => ({{
+  tagName: tag, attrs: {{}}, style: {{}}, children: [],
+  setAttribute(k, v) {{ this.attrs[k] = String(v); }},
+  getAttribute(k) {{ return this.attrs[k]; }},
+  appendChild(c) {{ this.children.push(c); return c; }},
+  replaceChildren(...nodes) {{ this.children = nodes; }},
+  querySelector(sel) {{
+    if (sel === ".aa-hover-family-layer") return this.children.find(c => c.attrs && c.attrs.class === "aa-hover-family-layer") || null;
+    return null;
+  }},
+  querySelectorAll(sel) {{
+    if (sel === "g.trace") return this._traceEls || [];
+    if (sel === "path.point") return this._ptEls || [];
+    return [];
+  }},
+}});
+const scatterLayer = mkSvgNode("g");
+const pt1 = Object.assign(mkSvgNode("path"), {{ __data__: {{ i: 0 }} }});
+const pt2 = Object.assign(mkSvgNode("path"), {{ __data__: {{ i: 1 }} }});
+const pt3 = Object.assign(mkSvgNode("path"), {{ __data__: {{ i: 2 }} }});
+const traceEl = Object.assign(mkSvgNode("g"), {{ __data__: [{{ trace: {{ index: 1 }} }}], _ptEls: [pt1, pt2, pt3] }});
+scatterLayer._traceEls = [traceEl];
+function mkEl(id) {{
+  return els[id] = els[id] || {{
+    id, value: "", checked: true, textContent: "", innerHTML: "", children: [], listeners: {{}},
+    appendChild(c) {{ this.children.push(c); }},
+    replaceChildren(...nodes) {{ this.children = nodes; }},
+    addEventListener(ev, fn) {{ (this.listeners[ev] = this.listeners[ev] || []).push(fn); }},
+    removeEventListener(ev, fn) {{ if (this.listeners[ev]) this.listeners[ev] = this.listeners[ev].filter(f => f !== fn); }},
+    on(ev, fn) {{ (this.listeners[ev] = this.listeners[ev] || []).push(fn); }},
+    removeAllListeners(ev) {{ if (ev) delete this.listeners[ev]; else this.listeners = {{}}; }},
+    querySelector(sel) {{ return sel === ".scatterlayer" ? scatterLayer : null; }},
+    _fullLayout: {{ xaxis: {{ d2p: v => v * 100 }}, yaxis: {{ d2p: v => 400 - v * 5 }} }},
+  }};
+}}
+els["aa-data"] = {{ textContent: DATA_TEXT }};
+for (const id of ["creator-filter","date-filter","scale-filter","zero-filter","label-mode","search-filter","wait-metric","min-ii-filter","color-mode","theme-toggle","preset-filter","exclude-models","show-family-lines"]) mkEl(id);
+els["creator-filter"].value = "__ALL__";
+els["scale-filter"].value = "log";
+els["label-mode"].value = "auto";
+els["wait-metric"].value = "ttfat_s";
+els["min-ii-filter"].value = "0";
+els["color-mode"].value = "speed";
+els["theme-toggle"].value = "dark";
+els["preset-filter"].value = "__NONE__";
+els["show-family-lines"].checked = false;
+let restyleCalls = 0;
+const PLOTS = {{}};
+global.document = {{
+  documentElement: {{ setAttribute() {{}} }},
+  getElementById(id) {{ return els[id] || mkEl(id); }},
+  createElement(tag) {{ return {{ tagName: tag, value: "", textContent: "", attrs: {{}}, children: [], listeners: {{}}, setAttribute(k, v) {{ this.attrs[k] = String(v); }}, getAttribute(k) {{ return this.attrs[k]; }}, appendChild(c) {{ this.children.push(c); }}, addEventListener(ev, fn) {{ (this.listeners[ev] = this.listeners[ev] || []).push(fn); }} }}; }},
+  createElementNS(_ns, tag) {{ return mkSvgNode(tag); }},
+}};
+global.Plotly = {{
+  newPlot(id, traces, layout) {{ if (els[id]) els[id].listeners = {{}}; PLOTS[id] = {{ traces, layout }}; }},
+  restyle() {{ restyleCalls += 1; }},
+}};
+{js}
+const datumA = PLOTS["chart-cost"].traces.find(t => t.name === "Models").customdata[0];
+els["chart-cost"].listeners.plotly_hover[0]({{ points: [{{ customdata: datumA }}] }});
+const opHovered = [pt1.style.opacity, pt2.style.opacity, pt3.style.opacity];
+const overlayChildrenHovered = scatterLayer.querySelector(".aa-hover-family-layer").children.map(c => c.tagName);
+const inspHovered = els["inspector-cost"].innerHTML;
+els["chart-cost"].listeners.plotly_relayout[0]();
+const opAfterRelayout = [pt1.style.opacity, pt2.style.opacity, pt3.style.opacity];
+const overlayAfterRelayout = scatterLayer.querySelector(".aa-hover-family-layer").children.length;
+els["chart-cost"].listeners.plotly_hover[0]({{ points: [{{ customdata: datumA }}] }});
+els["chart-cost"].listeners.mouseleave[0]();
+const opAfterLeave = [pt1.style.opacity, pt2.style.opacity, pt3.style.opacity];
+els["chart-cost"].listeners.plotly_click[0]({{ points: [{{ customdata: datumA }}] }});
+const inspPinned = els["inspector-cost"].innerHTML;
+console.log(JSON.stringify({{ restyleCalls, opHovered, overlayChildrenHovered, inspHovered, opAfterRelayout, overlayAfterRelayout, opAfterLeave, inspPinned }}));
+"""
+        proc = subprocess.run(["node"], input=script, capture_output=True, text=True, check=True)
+        out = json.loads(proc.stdout)
+        self.assertEqual(out["restyleCalls"], 0)
+        self.assertEqual(out["opHovered"], ["1", "1", "0.12"])
+        self.assertEqual(out["overlayChildrenHovered"], ["path", "circle", "circle"])
+        self.assertIn("Click to pin actions", out["inspHovered"])
+        self.assertEqual(out["opAfterRelayout"], ["", "", ""])
+        self.assertEqual(out["overlayAfterRelayout"], 0)
+        self.assertEqual(out["opAfterLeave"], ["", "", ""])
+        self.assertIn("Pinned", out["inspPinned"])
+
+    def test_perf_phase2_react_merged_family_lines_scoped_redraw_and_debounce(self):
+        from build_charts import render_html
+
+        if not shutil.which("node"):
+            self.skipTest("node not available")
+        def mk(mid, name, ii, cost, cname):
+            m = self._make_model(mid, name, ii, cost)
+            m["model_creator"] = {"id": cname.lower(), "name": cname}
+            return m
+        models = [
+            mk("a1", "Alpha (Low)", 40.0, 0.2, "OpenAI"),
+            mk("a2", "Alpha (High)", 50.0, 0.5, "OpenAI"),
+            mk("b1", "Beta (Low)", 42.0, 0.3, "OpenAI"),
+            mk("b2", "Beta (High)", 55.0, 0.7, "OpenAI"),
+        ]
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / "charts.html"
+            render_html({"synced_at": "2026-11-24T15:00:00+00:00", "tier": "free", "intelligence_index_version": 5, "count": 4, "data": models}, out_path=out)
+            html_text = out.read_text(encoding="utf-8")
+        data_json = re.search(r'<script id="aa-data" type="application/json">(.*?)</script>', html_text, re.S).group(1).replace("<\\/", "</")
+        js = re.findall(r"<script>(.*?)</script>", html_text, re.S)[-1]
+        script = f"""
+const DATA_TEXT = {json.dumps(data_json)};
+const els = {{}};
+function mkEl(id) {{
+  return els[id] = els[id] || {{
+    id, value: "", checked: true, textContent: "", innerHTML: "", children: [], listeners: {{}},
+    appendChild(c) {{ this.children.push(c); }},
+    replaceChildren(...nodes) {{ this.children = nodes; }},
+    addEventListener(ev, fn) {{ (this.listeners[ev] = this.listeners[ev] || []).push(fn); }},
+    on(ev, fn) {{ (this.listeners[ev] = this.listeners[ev] || []).push(fn); }},
+    removeAllListeners(ev) {{ if (ev) delete this.listeners[ev]; else this.listeners = {{}}; }},
+  }};
+}}
+els["aa-data"] = {{ textContent: DATA_TEXT }};
+for (const id of ["creator-filter","date-filter","scale-filter","zero-filter","label-mode","search-filter","wait-metric","min-ii-filter","color-mode","theme-toggle","preset-filter","exclude-models","show-family-lines"]) mkEl(id);
+els["creator-filter"].value = "__ALL__";
+els["scale-filter"].value = "log";
+els["label-mode"].value = "auto";
+els["wait-metric"].value = "ttfat_s";
+els["min-ii-filter"].value = "0";
+els["color-mode"].value = "creator";
+els["theme-toggle"].value = "dark";
+els["preset-filter"].value = "__NONE__";
+els["show-family-lines"].checked = false;
+const callLog = [];
+const PLOTS = {{}};
+global.document = {{
+  documentElement: {{ setAttribute() {{}} }},
+  getElementById(id) {{ return els[id] || mkEl(id); }},
+  createElement(tag) {{ return {{ tagName: tag, value: "", textContent: "", attrs: {{}}, children: [], listeners: {{}}, setAttribute(k, v) {{ this.attrs[k] = String(v); }}, getAttribute(k) {{ return this.attrs[k]; }}, appendChild(c) {{ this.children.push(c); }}, addEventListener(ev, fn) {{ (this.listeners[ev] = this.listeners[ev] || []).push(fn); }} }}; }},
+}};
+global.Plotly = {{
+  react(id, traces, layout) {{ callLog.push({{ fn: "react", id, rev: layout.datarevision }}); PLOTS[id] = {{ traces, layout }}; }},
+  newPlot(id, traces, layout) {{ callLog.push({{ fn: "newPlot", id }}); PLOTS[id] = {{ traces, layout }}; }},
+}};
+{js}
+const initLog = [...callLog];
+callLog.length = 0;
+els["wait-metric"].value = "est_500_tok_s";
+els["wait-metric"].listeners.change[0]();
+const waitScopeIds = callLog.map(c => c.id);
+callLog.length = 0;
+els["scale-filter"].value = "linear";
+els["scale-filter"].listeners.change[0]();
+const scaleScopeIds = callLog.map(c => c.id);
+const openaiLines = PLOTS["chart-cost"].traces.filter(t => t.mode === "lines" && t.showlegend === false && t.name !== "__hover_family_line");
+// Test debounceIfBrowser in simulated browser mode
+global.window = {{}};
+let debCount = 0;
+const debFn = debounceIfBrowser(() => {{ debCount += 1; }}, 100);
+debFn(); debFn(); debFn();
+setTimeout(() => {{
+  console.log(JSON.stringify({{
+    initUsesReact: initLog.every(c => c.fn === "react"),
+    revs: initLog.map(c => c.rev),
+    waitScopeIds,
+    scaleScopeIds,
+    mergedLineCount: openaiLines.length,
+    mergedLineX: openaiLines[0].x,
+    debCount,
+  }}));
+}}, 140);
+"""
+        proc = subprocess.run(["node"], input=script, capture_output=True, text=True, check=True)
+        out = json.loads(proc.stdout)
+        self.assertTrue(out["initUsesReact"])
+        self.assertEqual(out["revs"], [1, 2, 3, 4, 5, 6])
+        self.assertEqual(out["waitScopeIds"], ["chart-wait"])
+        self.assertEqual(out["scaleScopeIds"], ["chart-cost", "chart-blended", "chart-wait"])
+        self.assertEqual(out["mergedLineCount"], 1)
+        self.assertEqual(out["mergedLineX"], [0.2, 0.5, None, 0.3, 0.7])
+        self.assertEqual(out["debCount"], 1)
+
+    def test_perf_phase3_table_delegation_pagination_and_scroll_css(self):
+        from build_charts import render_html
+
+        if not shutil.which("node"):
+            self.skipTest("node not available")
+        models = [self._make_model(f"m-{i}", f"Model {i}", 10.0 + (i % 50), 0.1 + i * 0.01) for i in range(150)]
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / "charts.html"
+            render_html({"synced_at": "2026-11-24T15:00:00+00:00", "tier": "free", "intelligence_index_version": 5, "count": 150, "data": models}, out_path=out)
+            html_text = out.read_text(encoding="utf-8")
+        self.assertNotIn("backdrop-filter", html_text)
+        self.assertIn('id="table-show-all-btn"', html_text)
+        data_json = re.search(r'<script id="aa-data" type="application/json">(.*?)</script>', html_text, re.S).group(1).replace("<\\/", "</")
+        js = re.findall(r"<script>(.*?)</script>", html_text, re.S)[-1]
+        script = f"""
+const DATA_TEXT = {json.dumps(data_json)};
+const els = {{}};
+function mkNode(tag) {{
+  return {{
+    tagName: tag, value: "", textContent: "", className: "", attrs: {{}}, children: [], listeners: {{}}, parentNode: null,
+    setAttribute(k, v) {{ this.attrs[k] = String(v); }},
+    getAttribute(k) {{ return this.attrs[k]; }},
+    appendChild(c) {{ c.parentNode = this; this.children.push(c); return c; }},
+    replaceChildren(...nodes) {{
+      this.children = [];
+      for (const n of nodes) {{
+        if (n.tagName === "#frag") this.children.push(...n.children);
+        else this.children.push(n);
+      }}
+    }},
+    addEventListener(ev, fn) {{ (this.listeners[ev] = this.listeners[ev] || []).push(fn); }},
+  }};
+}}
+function mkEl(id) {{
+  return els[id] = els[id] || Object.assign(mkNode("div"), {{
+    id, checked: true, hidden: false,
+    on(ev, fn) {{ (this.listeners[ev] = this.listeners[ev] || []).push(fn); }},
+    removeAllListeners(ev) {{ if (ev) delete this.listeners[ev]; else this.listeners = {{}}; }},
+  }});
+}}
+els["aa-data"] = {{ textContent: DATA_TEXT }};
+for (const id of ["creator-filter","date-filter","scale-filter","zero-filter","label-mode","search-filter","wait-metric","min-ii-filter","color-mode","theme-toggle","preset-filter","exclude-models","show-family-lines"]) mkEl(id);
+els["creator-filter"].value = "__ALL__";
+els["scale-filter"].value = "log";
+els["label-mode"].value = "auto";
+els["wait-metric"].value = "ttfat_s";
+els["min-ii-filter"].value = "0";
+els["color-mode"].value = "speed";
+els["theme-toggle"].value = "dark";
+els["preset-filter"].value = "__NONE__";
+els["show-family-lines"].checked = false;
+global.document = {{
+  documentElement: {{ setAttribute() {{}} }},
+  getElementById(id) {{ return els[id] || mkEl(id); }},
+  createElement(tag) {{ return mkNode(tag); }},
+  createDocumentFragment() {{ return mkNode("#frag"); }},
+}};
+global.Plotly = {{ react() {{}}, newPlot() {{}} }};
+{js}
+const tbody = els["model-table-body"];
+const initialRows = tbody.children.length;
+const footerHiddenInitial = els["table-footer"].hidden;
+const showAllText = els["table-show-all-btn"].textContent;
+els["table-show-all-btn"].listeners.click[0]();
+const expandedRows = tbody.children.length;
+const footerHiddenAfterExpand = els["table-footer"].hidden;
+const firstRowHideBtn = tbody.children[0].children[9].children[0];
+const hiddenModelName = firstRowHideBtn.getAttribute("data-name");
+tbody.listeners.click[0]({{ target: firstRowHideBtn }});
+const excludeAfterDelegatedHide = els["exclude-models"].value;
+console.log(JSON.stringify({{ initialRows, footerHiddenInitial, showAllText, expandedRows, footerHiddenAfterExpand, hiddenModelName, excludeAfterDelegatedHide }}));
+"""
+        proc = subprocess.run(["node"], input=script, capture_output=True, text=True, check=True)
+        out = json.loads(proc.stdout)
+        self.assertEqual(out["initialRows"], 100)
+        self.assertFalse(out["footerHiddenInitial"])
+        self.assertIn("150 models", out["showAllText"])
+        self.assertEqual(out["expandedRows"], 150)
+        self.assertTrue(out["footerHiddenAfterExpand"])
+        self.assertIn(out["hiddenModelName"], out["excludeAfterDelegatedHide"])
 
 
 if __name__ == "__main__":

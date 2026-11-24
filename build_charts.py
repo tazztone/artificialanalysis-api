@@ -139,8 +139,8 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
   <title>Artificial Analysis Free-Tier Charts (II v{title_ver})</title>
   <script src="{PLOTLY_CDN}"></script>
   <style>
-    :root {{ color-scheme: dark; --bg:#0f172a; --card:#1e293b; --text:#e2e8f0; --muted:#94a3b8; --border:#334155; --accent:#38bdf8; --controls-bg:rgba(15,23,42,0.95); --btn-bg:#334155; --btn-text:#e2e8f0; }}
-    :root[data-theme="light"] {{ color-scheme: light; --bg:#f8fafc; --card:#ffffff; --text:#0f172a; --muted:#475569; --border:#cbd5e1; --accent:#0284c7; --controls-bg:rgba(248,250,252,0.95); --btn-bg:#e2e8f0; --btn-text:#0f172a; }}
+    :root {{ color-scheme: dark; --bg:#0f172a; --card:#1e293b; --text:#e2e8f0; --muted:#94a3b8; --border:#334155; --accent:#38bdf8; --controls-bg:rgba(15,23,42,0.98); --btn-bg:#334155; --btn-text:#e2e8f0; }}
+    :root[data-theme="light"] {{ color-scheme: light; --bg:#f8fafc; --card:#ffffff; --text:#0f172a; --muted:#475569; --border:#cbd5e1; --accent:#0284c7; --controls-bg:rgba(248,250,252,0.98); --btn-bg:#e2e8f0; --btn-text:#0f172a; }}
     * {{ box-sizing: border-box; }}
     body {{ margin:0; font-family: system-ui, -apple-system, sans-serif; background:var(--bg); color:var(--text); }}
     header {{ padding:14px 24px; border-bottom:1px solid var(--border); display:flex; flex-wrap:wrap; gap:12px; align-items:center; justify-content:space-between; }}
@@ -148,7 +148,7 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
     .model-badge {{ background:var(--card); border:1px solid var(--border); border-radius:999px; padding:4px 10px; font-size:0.8rem; color:var(--text); font-weight:500; }}
     h1 {{ margin:0; font-size:1.15rem; }}
     .meta {{ font-size:0.85rem; color:var(--muted); }}
-    .jump-nav {{ position:sticky; top:0; z-index:10; background:var(--controls-bg); backdrop-filter:blur(6px); padding:8px 24px; border-bottom:1px solid var(--border); display:flex; flex-wrap:wrap; gap:8px; align-items:center; font-size:0.8rem; }}
+    .jump-nav {{ position:sticky; top:0; z-index:10; background:var(--controls-bg); padding:8px 24px; border-bottom:1px solid var(--border); display:flex; flex-wrap:wrap; gap:8px; align-items:center; font-size:0.8rem; }}
     .jump-nav a {{ color:var(--muted); text-decoration:none; padding:3px 9px; border-radius:999px; border:1px solid transparent; transition:color 0.15s, border-color 0.15s; }}
     .jump-nav a:hover {{ color:var(--text); border-color:var(--border); }}
     .controls {{ background:var(--controls-bg); padding:10px 24px; border-bottom:1px solid var(--border); display:flex; flex-wrap:wrap; gap:12px 18px; align-items:center; font-size:0.84rem; }}
@@ -182,6 +182,8 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
     .hover-inspector b {{ color:var(--text, inherit); }}
     .table-header {{ display:flex; flex-wrap:wrap; gap:10px; align-items:center; justify-content:space-between; margin-bottom:10px; }}
     .table-scroll {{ max-height:480px; overflow:auto; border:1px solid var(--border); border-radius:8px; }}
+    .table-footer {{ display:flex; justify-content:center; padding-top:10px; }}
+    .table-footer[hidden] {{ display:none; }}
     #model-table {{ width:100%; border-collapse:collapse; font-size:0.8rem; }}
     #model-table th {{ position:sticky; top:0; background:var(--card); text-align:left; padding:8px 10px; border-bottom:1px solid var(--border); cursor:pointer; user-select:none; white-space:nowrap; }}
     #model-table th[data-sort]:hover {{ color:var(--accent); }}
@@ -363,6 +365,9 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
           </thead>
           <tbody id="model-table-body"></tbody>
         </table>
+      </div>
+      <div id="table-footer" class="table-footer" hidden>
+        <button id="table-show-all-btn" type="button" class="btn-sm"></button>
       </div>
     </section>
   </main>
@@ -1793,9 +1798,13 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
       const exportCsvBtn = document.getElementById("export-csv-btn");
       const modelTableEl = document.getElementById("model-table");
       let tableSortKey = "intelligence_index";
+      const TABLE_PAGE_SIZE = 100;
       let tableSortDir = "desc";
+      let tableShowAll = false;
       let lastFilteredRows = [];
       let cachedFiltered = [];
+      const tableFooterEl = document.getElementById("table-footer");
+      const tableShowAllBtn = document.getElementById("table-show-all-btn");
       preprocessRows(PAYLOAD.rows);
 
       const savedTheme = loadSavedTheme();
@@ -1938,26 +1947,60 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
         }}
       }};
 
-      const renderModelTable = (rows) => {{
+      if (tableBody && tableBody.addEventListener) {{
+        tableBody.addEventListener("click", ev => {{
+          let el = ev && ev.target;
+          if (el && typeof el.closest === "function") {{
+            el = el.closest("button[data-action]");
+          }} else {{
+            while (el && !(el.getAttribute && el.getAttribute("data-action"))) {{
+              el = el.parentNode;
+            }}
+          }}
+          if (!el || !el.getAttribute) return;
+          const action = el.getAttribute("data-action");
+          const modelName = el.getAttribute("data-name") || "";
+          if (action === "search") {{
+            const sEl = document.getElementById("search-filter");
+            if (sEl) sEl.value = modelName;
+            redraw("search");
+          }} else if (action === "hide" && modelName) {{
+            hideModelByName(modelName);
+          }}
+        }});
+      }}
+      if (tableShowAllBtn && tableShowAllBtn.addEventListener) {{
+        tableShowAllBtn.addEventListener("click", () => {{
+          tableShowAll = true;
+          renderModelTable(lastFilteredRows, false);
+        }});
+      }}
+
+      const renderModelTable = (rows, resetPage = true) => {{
         lastFilteredRows = rows;
+        if (resetPage) tableShowAll = false;
         if (tableCountEl) tableCountEl.textContent = ` (${{rows.length}} models)`;
         if (!tableBody || typeof tableBody.replaceChildren !== "function" || typeof document.createElement !== "function") return;
         const probe = document.createElement("tr");
         if (!probe || typeof probe.appendChild !== "function") return;
         const sorted = sortModelRows(rows, tableSortKey, tableSortDir);
-        const fragRows = sorted.map(r => {{
+        const visible = tableShowAll ? sorted : sorted.slice(0, TABLE_PAGE_SIZE);
+        if (tableFooterEl) {{
+          tableFooterEl.hidden = sorted.length <= TABLE_PAGE_SIZE || tableShowAll;
+        }}
+        if (tableShowAllBtn && sorted.length > TABLE_PAGE_SIZE && !tableShowAll) {{
+          tableShowAllBtn.textContent = `Show all ${{sorted.length}} models (showing ${{visible.length}})`;
+        }}
+        const fragRows = visible.map(r => {{
           const tr = document.createElement("tr");
           const tdName = document.createElement("td");
           const nameBtn = document.createElement("button");
           nameBtn.type = "button";
           nameBtn.className = "table-model-link";
           nameBtn.textContent = r.name || "Unknown";
-          if (nameBtn.addEventListener) {{
-            nameBtn.addEventListener("click", () => {{
-              const sEl = document.getElementById("search-filter");
-              if (sEl) sEl.value = r.name || "";
-              redraw();
-            }});
+          if (nameBtn.setAttribute) {{
+            nameBtn.setAttribute("data-action", "search");
+            nameBtn.setAttribute("data-name", r.name || "");
           }}
           tdName.appendChild(nameBtn);
           tr.appendChild(tdName);
@@ -1983,12 +2026,21 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
           hideBtn.type = "button";
           hideBtn.className = "inspector-btn";
           hideBtn.textContent = "Hide";
-          if (hideBtn.addEventListener) hideBtn.addEventListener("click", () => hideModelByName(r.name));
+          if (hideBtn.setAttribute) {{
+            hideBtn.setAttribute("data-action", "hide");
+            hideBtn.setAttribute("data-name", r.name || "");
+          }}
           tdAct.appendChild(hideBtn);
           tr.appendChild(tdAct);
           return tr;
         }});
-        tableBody.replaceChildren(...fragRows);
+        if (typeof document.createDocumentFragment === "function") {{
+          const frag = document.createDocumentFragment();
+          for (const tr of fragRows) frag.appendChild(tr);
+          tableBody.replaceChildren(frag);
+        }} else {{
+          tableBody.replaceChildren(...fragRows);
+        }}
       }};
 
       const updateSortHeaders = () => {{
