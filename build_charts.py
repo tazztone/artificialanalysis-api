@@ -181,6 +181,16 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
     .inspector-btn {{ background:var(--btn-bg); color:var(--btn-text); border:1px solid var(--border); border-radius:5px; padding:2px 8px; cursor:pointer; font-size:0.75rem; }}
     .inspector-btn:hover {{ border-color:var(--accent); }}
     .hover-inspector b {{ color:var(--text, inherit); }}
+    .table-header {{ display:flex; flex-wrap:wrap; gap:10px; align-items:center; justify-content:space-between; margin-bottom:10px; }}
+    .table-scroll {{ max-height:480px; overflow:auto; border:1px solid var(--border); border-radius:8px; }}
+    #model-table {{ width:100%; border-collapse:collapse; font-size:0.8rem; }}
+    #model-table th {{ position:sticky; top:0; background:var(--card); text-align:left; padding:8px 10px; border-bottom:1px solid var(--border); cursor:pointer; user-select:none; white-space:nowrap; }}
+    #model-table th[data-sort]:hover {{ color:var(--accent); }}
+    #model-table td {{ padding:6px 10px; border-bottom:1px solid var(--border); white-space:nowrap; }}
+    #model-table td.num, #model-table th.num {{ text-align:right; font-variant-numeric:tabular-nums; }}
+    #model-table tbody tr:hover {{ background:rgba(148,163,184,0.08); }}
+    .table-model-link {{ background:none; border:0; color:var(--accent); cursor:pointer; padding:0; font:inherit; text-align:left; }}
+    .table-model-link:hover {{ text-decoration:underline; }}
     #exclude-models {{ min-width:240px; }}
     footer {{ padding:16px 24px 28px; text-align:center; font-size:0.85rem; color:var(--muted); border-top:1px solid var(--border); }}
     a {{ color:var(--accent); }}
@@ -327,6 +337,34 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
     <section id="card-latency-cache" class="card">
       <div class="card-note">Top: Thinking wait (TTFT to TTFAT, top 15 slowest wait). Bottom: Prompt-cache discount % (top 15 with input &gt; $0).</div>
       <div id="chart-latency-cache" class="chart" style="height:820px;"></div>
+    </section>
+    <section id="table-card" class="card">
+      <div class="table-header">
+        <div>
+          <strong>Filtered Model Comparison Table</strong>
+          <span id="table-count" class="meta"></span>
+        </div>
+        <button id="export-csv-btn" type="button" class="btn-sm">Export CSV</button>
+      </div>
+      <div class="table-scroll">
+        <table id="model-table">
+          <thead>
+            <tr>
+              <th data-sort="name">Model</th>
+              <th data-sort="creator">Creator</th>
+              <th data-sort="release_date">Release</th>
+              <th data-sort="intelligence_index" class="num">II ↓</th>
+              <th data-sort="cost_per_task" class="num">Cost/Task</th>
+              <th data-sort="blended_price_3_to_1" class="num">Blended $/1M</th>
+              <th data-sort="output_tps" class="num">Speed</th>
+              <th data-sort="ttfat_s" class="num">TTFAT</th>
+              <th data-sort="cache_discount_pct" class="num">Cache %</th>
+              <th>Action</th>
+            </tr>
+          </thead>
+          <tbody id="model-table-body"></tbody>
+        </table>
+      </div>
     </section>
   </main>
   <footer>
@@ -1492,6 +1530,51 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
       }}, {{ responsive: true }});
     }}
 
+    function sortModelRows(rows, sortKey = "intelligence_index", sortDir = "desc") {{
+      const dir = sortDir === "asc" ? 1 : -1;
+      const isNil = v => v === null || v === undefined || (typeof v === "number" && !Number.isFinite(v)) || v === "";
+      return [...(rows || [])].sort((a, b) => {{
+        const av = a ? a[sortKey] : null;
+        const bv = b ? b[sortKey] : null;
+        const aNil = isNil(av);
+        const bNil = isNil(bv);
+        if (aNil && bNil) return String(a && a.name || "").localeCompare(String(b && b.name || ""));
+        if (aNil) return 1;
+        if (bNil) return -1;
+        let cmp = 0;
+        if (typeof av === "number" && typeof bv === "number") {{
+          cmp = av - bv;
+        }} else {{
+          cmp = String(av).localeCompare(String(bv));
+        }}
+        if (cmp !== 0) return cmp * dir;
+        return String(a.name || "").localeCompare(String(b.name || ""));
+      }});
+    }}
+
+    function csvEscape(val) {{
+      if (val === null || val === undefined) return "";
+      const s = String(val);
+      return /[",\\r\\n]/.test(s) ? `"${{s.replace(/"/g, '""')}}"` : s;
+    }}
+
+    function buildFilteredCsv(rows) {{
+      const headers = [
+        "Model", "Creator", "Release Date", "Intelligence Index",
+        "Cost/Task (USD)", "Blended 3:1 ($/1M)", "Speed (tok/s)",
+        "TTFAT (s)", "TTFT (s)", "Cache Discount (%)"
+      ];
+      const lines = [headers.map(csvEscape).join(",")];
+      for (const r of (rows || [])) {{
+        lines.push([
+          r.name, r.creator, r.release_date, r.intelligence_index,
+          r.cost_per_task, r.blended_price_3_to_1, r.output_tps,
+          r.ttfat_s, r.ttft_s, r.cache_discount_pct,
+        ].map(csvEscape).join(","));
+      }}
+      return lines.join("\\r\\n");
+    }}
+
     function init() {{
       const creatorSel = document.getElementById("creator-filter");
       const presetSel = document.getElementById("preset-filter");
@@ -1510,6 +1593,13 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
       const savePresetName = document.getElementById("save-preset-name");
       const savePresetBtn = document.getElementById("save-preset-btn");
       const deletePresetBtn = document.getElementById("delete-preset-btn");
+      const tableBody = document.getElementById("model-table-body");
+      const tableCountEl = document.getElementById("table-count");
+      const exportCsvBtn = document.getElementById("export-csv-btn");
+      const modelTableEl = document.getElementById("model-table");
+      let tableSortKey = "intelligence_index";
+      let tableSortDir = "desc";
+      let lastFilteredRows = [];
 
       const savedTheme = loadSavedTheme();
       if (savedTheme && themeSel) themeSel.value = savedTheme;
@@ -1651,6 +1741,104 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
         }}
       }};
 
+      const renderModelTable = (rows) => {{
+        lastFilteredRows = rows;
+        if (tableCountEl) tableCountEl.textContent = ` (${{rows.length}} models)`;
+        if (!tableBody || typeof tableBody.replaceChildren !== "function" || typeof document.createElement !== "function") return;
+        const probe = document.createElement("tr");
+        if (!probe || typeof probe.appendChild !== "function") return;
+        const sorted = sortModelRows(rows, tableSortKey, tableSortDir);
+        const fragRows = sorted.map(r => {{
+          const tr = document.createElement("tr");
+          const tdName = document.createElement("td");
+          const nameBtn = document.createElement("button");
+          nameBtn.type = "button";
+          nameBtn.className = "table-model-link";
+          nameBtn.textContent = r.name || "Unknown";
+          if (nameBtn.addEventListener) {{
+            nameBtn.addEventListener("click", () => {{
+              const sEl = document.getElementById("search-filter");
+              if (sEl) sEl.value = r.name || "";
+              redraw();
+            }});
+          }}
+          tdName.appendChild(nameBtn);
+          tr.appendChild(tdName);
+
+          const cells = [
+            {{ val: r.creator || "n/a", num: false }},
+            {{ val: r.release_date || "n/a", num: false }},
+            {{ val: fmt(r.intelligence_index), num: true }},
+            {{ val: r.cost_per_task === null || r.cost_per_task === undefined ? "n/a" : `$${{fmt(r.cost_per_task)}}`, num: true }},
+            {{ val: r.blended_price_3_to_1 === null || r.blended_price_3_to_1 === undefined ? "n/a" : `$${{fmt(r.blended_price_3_to_1)}}`, num: true }},
+            {{ val: fmt(r.output_tps, " tok/s"), num: true }},
+            {{ val: fmt(r.ttfat_s, "s"), num: true }},
+            {{ val: r.cache_discount_pct === null || r.cache_discount_pct === undefined ? "n/a" : `${{Number(r.cache_discount_pct).toFixed(1)}}%`, num: true }},
+          ];
+          for (const c of cells) {{
+            const td = document.createElement("td");
+            if (c.num) td.className = "num";
+            td.textContent = c.val;
+            tr.appendChild(td);
+          }}
+          const tdAct = document.createElement("td");
+          const hideBtn = document.createElement("button");
+          hideBtn.type = "button";
+          hideBtn.className = "inspector-btn";
+          hideBtn.textContent = "Hide";
+          if (hideBtn.addEventListener) hideBtn.addEventListener("click", () => hideModelByName(r.name));
+          tdAct.appendChild(hideBtn);
+          tr.appendChild(tdAct);
+          return tr;
+        }});
+        tableBody.replaceChildren(...fragRows);
+      }};
+
+      const updateSortHeaders = () => {{
+        if (!modelTableEl || !modelTableEl.querySelectorAll) return;
+        for (const th of modelTableEl.querySelectorAll("th[data-sort]")) {{
+          const base = th.getAttribute("data-label") || th.textContent.replace(/ [↑↓]$/, "");
+          th.setAttribute("data-label", base);
+          const key = th.getAttribute("data-sort");
+          th.textContent = key === tableSortKey ? `${{base}} ${{tableSortDir === "asc" ? "↑" : "↓"}}` : base;
+        }}
+      }};
+
+      if (modelTableEl && modelTableEl.querySelectorAll) {{
+        for (const th of modelTableEl.querySelectorAll("th[data-sort]")) {{
+          if (th.addEventListener) {{
+            th.addEventListener("click", () => {{
+              const key = th.getAttribute("data-sort");
+              if (!key) return;
+              if (tableSortKey === key) {{
+                tableSortDir = tableSortDir === "asc" ? "desc" : "asc";
+              }} else {{
+                tableSortKey = key;
+                tableSortDir = (key === "name" || key === "creator" || key === "release_date") ? "asc" : "desc";
+              }}
+              updateSortHeaders();
+              renderModelTable(lastFilteredRows);
+            }});
+          }}
+        }}
+      }}
+
+      if (exportCsvBtn && exportCsvBtn.addEventListener) {{
+        exportCsvBtn.addEventListener("click", () => {{
+          const csv = buildFilteredCsv(sortModelRows(lastFilteredRows, tableSortKey, tableSortDir));
+          if (typeof Blob === "undefined" || typeof URL === "undefined" || !URL.createObjectURL) return;
+          const blob = new Blob([csv], {{ type: "text/csv;charset=utf-8;" }});
+          const url = URL.createObjectURL(blob);
+          const a = document.createElement("a");
+          a.href = url;
+          a.download = "aa-free-tier-models.csv";
+          document.body.appendChild(a);
+          a.click();
+          document.body.removeChild(a);
+          URL.revokeObjectURL(url);
+        }});
+      }}
+
       const redraw = () => {{
         const creator = creatorSel.value;
         const minDate = document.getElementById("date-filter").value;
@@ -1766,6 +1954,7 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
         renderCapabilities(filtered, tokens);
         renderTimeline(filtered, tokens, onModelClick, {{ search }});
         renderLatencyAndCache(filtered, tokens);
+        renderModelTable(filtered);
         pinnedByChart.clear();
         for (const id of ["chart-cost", "chart-wait", "chart-blended", "chart-timeline"]) {{
           setInspector(id, null);
@@ -1882,6 +2071,9 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
         }}
         if (savePresetName) savePresetName.value = "";
         setExcludedProviders([]);
+        tableSortKey = "intelligence_index";
+        tableSortDir = "desc";
+        updateSortHeaders();
         if (lastClickedEl) lastClickedEl.textContent = "";
         redraw();
       }});

@@ -1689,6 +1689,272 @@ console.log(JSON.stringify({{
             self.assertIsNone(parsed_aa["rows"][0]["intelligence_index"])
             self.assertIsNone(parsed_aa["rows"][0]["cost_per_task"])
 
+    def test_ux_phase1_dot_aware_labels_zero_tick_and_theme_css(self):
+        models = [
+            self._make_model("g1", "Gemini 4 Neon (Medium)", 52.0, 0.50),
+            self._make_model("g2", "Gemini 4 Hydrogen (High)", 52.4, 0.55),
+            self._make_model("g3", "Gemini 4 Helium (Low)", 42.0, 0.05),
+            self._make_model("z1", "Zero Free Model", 30.0, 0.0),
+        ]
+        res = self._run_chart_js(models, scale="log", label_mode="auto", include_zero=True)
+        cost_plot = res["plots"]["chart-cost"]
+        traces = cost_plot["traces"]
+        label_trace = [t for t in traces if t.get("mode") == "text"][0]
+        # Both Gemini 4 Neon (Medium) and Gemini 4 Hydrogen (High) can be placed via 8-direction offsets without hitting dots
+        self.assertIn("Gemini 4 Neon (Medium)", label_trace["text"])
+        self.assertIn("Gemini 4 Hydrogen (High)", label_trace["text"])
+        # Label anchor coordinates are offset from exact dot coordinates
+        neon_idx = label_trace["text"].index("Gemini 4 Neon (Medium)")
+        self.assertFalse(
+            math.isclose(label_trace["x"][neon_idx], 0.50, rel_tol=1e-6)
+            and math.isclose(label_trace["y"][neon_idx], 52.0, rel_tol=1e-6)
+        )
+        # $0 log-floor tick is prepended when zero-cost models exist on log scale
+        xaxis = cost_plot["layout"]["xaxis"]
+        self.assertIn("$0", xaxis["ticktext"])
+        self.assertEqual(xaxis["ticktext"][0], "$0")
+        self.assertLess(xaxis["tickvals"][0], 0.05)
+        # Colorbar styling & color-scheme CSS
+        speed_trace = [t for t in traces if t.get("name") == "Models"][0]
+        self.assertEqual(speed_trace["marker"]["colorbar"]["thickness"], 13)
+        self.assertEqual(speed_trace["marker"]["colorbar"]["outlinewidth"], 0)
+        from build_charts import render_html
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / "charts.html"
+            render_html({"synced_at": "2026-11-24T15:00:00+00:00", "tier": "free", "intelligence_index_version": 5, "count": 0, "data": []}, out_path=out)
+            html_text = out.read_text(encoding="utf-8")
+        self.assertIn("color-scheme: dark;", html_text)
+        self.assertIn("color-scheme: light;", html_text)
+
+    def test_ux_phase2_controls_jump_nav_provider_search_and_theme_storage(self):
+        from build_charts import render_html
+
+        if not shutil.which("node"):
+            self.skipTest("node not available")
+        m1 = self._make_model("m1", "Alpha", 50.0, 0.2)
+        m1["model_creator"] = {"id": "c1", "name": "Google"}
+        m2 = self._make_model("m2", "Beta", 45.0, 0.1)
+        m2["model_creator"] = {"id": "c2", "name": "OpenAI"}
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / "charts.html"
+            render_html({"synced_at": "2026-11-24T15:00:00+00:00", "tier": "free", "intelligence_index_version": 5, "count": 2, "data": [m1, m2]}, out_path=out)
+            html_text = out.read_text(encoding="utf-8")
+        for marker in ('class="jump-nav"', 'id="provider-search"', 'id="active-filters-bar"', 'id="model-count-badge"', 'id="toggle-controls"'):
+            self.assertIn(marker, html_text)
+        js = re.findall(r"<script>(.*?)</script>", html_text, re.S)[-1]
+        harness = f"""
+const els = {{}};
+const store = {{ aa_free_tier_theme_v1: "light" }};
+global.localStorage = {{
+  getItem(k) {{ return k in store ? store[k] : null; }},
+  setItem(k, v) {{ store[k] = String(v); }},
+}};
+function mkEl(id) {{
+  const el = {{
+    id, value: "", checked: false, hidden: false, disabled: false, textContent: "", innerHTML: "",
+    style: {{}}, children: [], listeners: {{}},
+    appendChild(c) {{ this.children.push(c); return c; }},
+    replaceChildren(...cs) {{ this.children = cs; }},
+    addEventListener(t, fn) {{ (this.listeners[t] ||= []).push(fn); }},
+    on(t, fn) {{ (this.listeners[t] ||= []).push(fn); }},
+    querySelectorAll() {{ return []; }},
+    setAttribute() {{}},
+  }};
+  return el;
+}}
+for (const id of [
+  "creator-filter","date-filter","scale-filter","zero-filter","color-mode","label-mode",
+  "search-filter","wait-metric","min-ii-filter","theme-toggle","reset-filters",
+  "summary-meta","note-cost","note-wait","note-blended","chart-cost","chart-wait",
+  "chart-blended","chart-capabilities","chart-timeline","chart-latency-cache",
+  "inspector-cost","inspector-wait","inspector-blended","inspector-timeline",
+  "show-family-lines","preset-filter","exclude-models","toggle-exclusions","exclusion-panel",
+  "provider-checkboxes","provider-search","providers-all","providers-none","last-clicked-action",
+  "save-preset-name","save-preset-btn","delete-preset-btn","active-filters-bar","model-count-badge",
+  "toggle-controls","controls-bar","creator-override-note"
+]) els[id] = mkEl(id);
+els["scale-filter"].value = "log";
+els["zero-filter"].checked = true;
+els["color-mode"].value = "speed";
+els["label-mode"].value = "auto";
+els["wait-metric"].value = "ttfat_s";
+els["min-ii-filter"].value = "0";
+els["theme-toggle"].value = "dark";
+els["creator-filter"].value = "__ALL__";
+els["preset-filter"].value = "__NONE__";
+const aaData = {json.dumps({"synced_at": "2026-11-24T15:00:00+00:00", "tier": "free", "intelligence_index_version": 5, "rows": [
+    {"id": "m1", "name": "Alpha", "creator": "Google", "release_date": "2026-09-01", "intelligence_index": 50.0, "cost_per_task": 0.2, "blended_price_3_to_1": 1.0, "output_tps": 80.0, "ttft_s": 0.5, "ttfat_s": 1.0, "thinking_wait_s": 0.5, "cache_discount_pct": 50.0, "price_1m_input": 1.0},
+    {"id": "m2", "name": "Beta", "creator": "OpenAI", "release_date": "2026-09-02", "intelligence_index": 45.0, "cost_per_task": 0.1, "blended_price_3_to_1": 0.5, "output_tps": 90.0, "ttft_s": 0.4, "ttfat_s": 0.8, "thinking_wait_s": 0.4, "cache_discount_pct": 40.0, "price_1m_input": 1.0}
+], "capabilities": []})};
+global.document = {{
+  documentElement: {{ setAttribute() {{}} }},
+  getElementById(id) {{
+    if (id === "aa-data") return {{ textContent: JSON.stringify(aaData) }};
+    return els[id] || null;
+  }},
+  createElement(tag) {{ return mkEl(tag); }},
+  createTextNode(t) {{ return {{ textContent: t }}; }},
+  addEventListener() {{}},
+}};
+global.Plotly = {{ newPlot() {{}}, restyle() {{}} }};
+{js}
+const restoredTheme = els["theme-toggle"].value;
+const deleteDisabledInitially = els["delete-preset-btn"].disabled;
+els["provider-search"].value = "goog";
+els["provider-search"].listeners.input[0]();
+const providerHiddenStates = els["provider-checkboxes"].children.map(l => ({{ text: l.children[1].textContent.trim(), hidden: l.hidden }}));
+els["creator-filter"].value = "Google";
+els["creator-filter"].listeners.change[0]();
+const chipTexts = els["active-filters-bar"].children.map(c => c.textContent);
+console.log(JSON.stringify({{ restoredTheme, deleteDisabledInitially, providerHiddenStates, chipTexts }}));
+"""
+        proc = subprocess.run(["node", "-e", harness], capture_output=True, text=True, check=True)
+        out = json.loads(proc.stdout)
+        self.assertEqual(out["restoredTheme"], "light")
+        self.assertTrue(out["deleteDisabledInitially"])
+        self.assertEqual(out["providerHiddenStates"], [
+            {"text": "Google (1)", "hidden": False},
+            {"text": "OpenAI (1)", "hidden": True},
+        ])
+        self.assertIn("× Creator: Google", out["chipTexts"])
+
+    def test_ux_phase3_pinned_inspector_timeline_search_and_empty_states(self):
+        from build_charts import render_html
+
+        if not shutil.which("node"):
+            self.skipTest("node not available")
+        m1 = self._make_model("m1", "Alpha (High)", 50.0, 0.2)
+        m1["model_creator"] = {"id": "c1", "name": "Google"}
+        m2 = self._make_model("m2", "Beta (Low)", 45.0, 0.1)
+        m2["model_creator"] = {"id": "c2", "name": "OpenAI"}
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / "charts.html"
+            render_html({"synced_at": "2026-11-24T15:00:00+00:00", "tier": "free", "intelligence_index_version": 5, "count": 2, "data": [m1, m2]}, out_path=out)
+            js = re.findall(r"<script>(.*?)</script>", out.read_text(encoding="utf-8"), re.S)[-1]
+        harness = f"""
+const els = {{}};
+const PLOTS = {{}};
+const docListeners = {{}};
+function mkEl(id) {{
+  return {{
+    id, value: "", checked: false, hidden: false, disabled: false, textContent: "", innerHTML: "", className: "",
+    style: {{}}, children: [], listeners: {{}},
+    appendChild(c) {{ this.children.push(c); return c; }},
+    replaceChildren(...cs) {{ this.children = cs; }},
+    addEventListener(t, fn) {{ (this.listeners[t] ||= []).push(fn); }},
+    on(t, fn) {{ (this.listeners[t] ||= []).push(fn); }},
+    querySelectorAll() {{ return []; }},
+    setAttribute() {{}},
+  }};
+}}
+for (const id of [
+  "creator-filter","date-filter","scale-filter","zero-filter","color-mode","label-mode",
+  "search-filter","wait-metric","min-ii-filter","theme-toggle","reset-filters",
+  "summary-meta","note-cost","note-wait","note-blended","chart-cost","chart-wait",
+  "chart-blended","chart-capabilities","chart-timeline","chart-latency-cache",
+  "inspector-cost","inspector-wait","inspector-blended","inspector-timeline",
+  "show-family-lines","preset-filter","exclude-models","toggle-exclusions","exclusion-panel",
+  "provider-checkboxes","providers-all","providers-none","last-clicked-action"
+]) els[id] = mkEl(id);
+els["scale-filter"].value = "log";
+els["zero-filter"].checked = true;
+els["color-mode"].value = "speed";
+els["label-mode"].value = "auto";
+els["wait-metric"].value = "ttfat_s";
+els["min-ii-filter"].value = "0";
+els["theme-toggle"].value = "dark";
+els["creator-filter"].value = "__ALL__";
+els["preset-filter"].value = "__NONE__";
+const aaData = {json.dumps({"synced_at": "2026-11-24T15:00:00+00:00", "tier": "free", "intelligence_index_version": 5, "rows": [
+    {"id": "m1", "name": "Alpha (High)", "creator": "Google", "release_date": "2026-09-01", "intelligence_index": 50.0, "cost_per_task": 0.2, "blended_price_3_to_1": 1.0, "output_tps": 80.0, "ttft_s": 0.5, "ttfat_s": 1.0, "thinking_wait_s": 0.5, "cache_discount_pct": 50.0, "price_1m_input": 1.0},
+    {"id": "m2", "name": "Beta (Low)", "creator": "OpenAI", "release_date": "2026-09-02", "intelligence_index": 45.0, "cost_per_task": 0.1, "blended_price_3_to_1": 0.5, "output_tps": 90.0, "ttft_s": 0.4, "ttfat_s": 0.8, "thinking_wait_s": 0.4, "cache_discount_pct": 40.0, "price_1m_input": 1.0}
+], "capabilities": []})};
+global.document = {{
+  documentElement: {{ setAttribute() {{}} }},
+  getElementById(id) {{
+    if (id === "aa-data") return {{ textContent: JSON.stringify(aaData) }};
+    return els[id] || null;
+  }},
+  createElement(tag) {{ return mkEl(tag); }},
+  createTextNode(t) {{ return {{ textContent: t }}; }},
+  addEventListener(t, fn) {{ (docListeners[t] ||= []).push(fn); }},
+}};
+global.Plotly = {{
+  newPlot(id, traces, layout) {{ if (els[id]) els[id].listeners = {{}}; PLOTS[id] = {{ traces, layout }}; }},
+  restyle() {{}},
+}};
+{js}
+// 1. Timeline search dimming
+els["search-filter"].value = "Alpha";
+els["search-filter"].listeners.input[0]();
+const tlGoogleOp = PLOTS["chart-timeline"].traces.find(t => t.name === "Google").marker.opacity;
+const tlOpenAIOp = PLOTS["chart-timeline"].traces.find(t => t.name === "OpenAI").marker.opacity;
+
+// 2. Click pins inspector, unhover preserves pin, Escape unpins
+const datumCost = PLOTS["chart-cost"].traces.find(t => t.name === "Models").customdata[0];
+els["chart-cost"].listeners.plotly_click[0]({{ points: [{{ customdata: datumCost }}] }});
+const pinnedClass = els["inspector-cost"].className;
+const pinBtns = els["inspector-cost"].children[0].children.map(b => b.textContent);
+els["chart-cost"].listeners.plotly_unhover[0]();
+const afterUnhoverHTML = els["inspector-cost"].innerHTML;
+docListeners.keydown[0]({{ key: "Escape" }});
+const afterEscHTML = els["inspector-cost"].innerHTML;
+
+// 3. Empty state annotation when all rows filtered out
+els["min-ii-filter"].value = "999";
+els["min-ii-filter"].listeners.change[0]();
+const emptyCostAnn = PLOTS["chart-cost"].layout.annotations[0].text;
+const emptyTlAnn = PLOTS["chart-timeline"].layout.annotations[0].text;
+
+console.log(JSON.stringify({{ tlGoogleOp, tlOpenAIOp, pinnedClass, pinBtns, afterUnhoverHTML, afterEscHTML, emptyCostAnn, emptyTlAnn }}));
+"""
+        proc = subprocess.run(["node", "-e", harness], capture_output=True, text=True, check=True)
+        out = json.loads(proc.stdout)
+        self.assertEqual(out["tlGoogleOp"], [0.95])
+        self.assertEqual(out["tlOpenAIOp"], [0.16])
+        self.assertIn("is-pinned", out["pinnedClass"])
+        self.assertIn("Unpin", out["pinBtns"])
+        self.assertIn("Alpha (High)", out["afterUnhoverHTML"])
+        self.assertIn("Hover a point", out["afterEscHTML"])
+        self.assertEqual(out["emptyCostAnn"], "No models match current filters")
+        self.assertEqual(out["emptyTlAnn"], "No models match current filters")
+
+    def test_ux_phase4_sort_model_rows_and_csv_export(self):
+        from build_charts import render_html
+
+        if not shutil.which("node"):
+            self.skipTest("node not available")
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / "charts.html"
+            render_html({"synced_at": "2026-11-24T15:00:00+00:00", "tier": "free", "intelligence_index_version": 5, "count": 0, "data": []}, out_path=out)
+            html_text = out.read_text(encoding="utf-8")
+        self.assertIn('id="table-card"', html_text)
+        self.assertIn('id="model-table"', html_text)
+        self.assertIn('id="export-csv-btn"', html_text)
+        js = re.findall(r"<script>(.*?)</script>", html_text, re.S)[-1]
+        fn_code = js.split("function init()")[0]
+        script = f"""
+global.document = {{
+  documentElement: {{ setAttribute() {{}} }},
+  getElementById() {{ return {{ textContent: '{{"rows":[],"capabilities":[],"intelligence_index_version":5,"synced_at":""}}' }}; }},
+}};
+{fn_code}
+const rows = [
+  {{ name: 'Model, "Quoted"', creator: 'LabA', release_date: '2026-09-01', intelligence_index: null, cost_per_task: 0.2, blended_price_3_to_1: 1.5, output_tps: 50, ttfat_s: 1.2, ttft_s: 0.4, cache_discount_pct: 25 }},
+  {{ name: 'Model Low', creator: 'LabB', release_date: '2026-09-02', intelligence_index: 20, cost_per_task: 0.1, blended_price_3_to_1: 0.5, output_tps: 80, ttfat_s: 0.8, ttft_s: 0.2, cache_discount_pct: null }},
+  {{ name: 'Model High', creator: 'LabC', release_date: '2026-09-03', intelligence_index: 55, cost_per_task: 0.5, blended_price_3_to_1: 2.0, output_tps: 40, ttfat_s: 2.0, ttft_s: 0.5, cache_discount_pct: 50 }},
+];
+const descOrder = sortModelRows(rows, "intelligence_index", "desc").map(r => r.name);
+const ascOrder = sortModelRows(rows, "intelligence_index", "asc").map(r => r.name);
+const csv = buildFilteredCsv(rows);
+console.log(JSON.stringify({{ descOrder, ascOrder, csv }}));
+"""
+        proc = subprocess.run(["node", "-e", script], capture_output=True, text=True, check=True)
+        out = json.loads(proc.stdout)
+        self.assertEqual(out["descOrder"], ["Model High", "Model Low", 'Model, "Quoted"'])
+        self.assertEqual(out["ascOrder"], ["Model Low", "Model High", 'Model, "Quoted"'])
+        self.assertIn('"Model, ""Quoted"""', out["csv"])
+        self.assertTrue(out["csv"].startswith("Model,Creator,Release Date,Intelligence Index,"))
 
 
 if __name__ == "__main__":
