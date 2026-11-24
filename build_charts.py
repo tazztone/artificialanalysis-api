@@ -702,7 +702,7 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
       {{ pos: "middle left", dx: -0.022, dy: 0, ax: -1, ay: 0 }},
     ];
 
-    function placeLabels(candidates, xKey, yKey, scale, bounds, allPoints) {{
+    function placeLabels(candidates, xKey, yKey, scale, bounds, allPoints, frontierIds = null) {{
       const isLog = scale === "log";
       const getX = bounds.plotX || (r => r[xKey]);
       const pts = [];
@@ -734,6 +734,8 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
           order = [3, 5, 7, 0, 1, 2, 4, 6];
         }} else if (nx < 0.12) {{
           order = [2, 4, 6, 0, 1, 3, 5, 7];
+        }} else if (frontierIds && frontierIds.has(r.id)) {{
+          order = [3, 0, 7, 2, 1, 5, 4, 6];
         }} else if (placed.length % 2 === 0) {{
           order = [0, 1, 2, 3, 4, 5, 6, 7];
         }} else {{
@@ -747,7 +749,7 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
           const x1 = x0 + w;
           const y0 = d.ay === 1 ? ny + d.dy : d.ay === -1 ? ny + d.dy - h : ny + d.dy - h / 2;
           const y1 = y0 + h;
-          if (x0 < -0.06 || x1 > 1.08 || y0 < -0.10 || y1 > 1.12) continue;
+          if (x0 < -0.08 || x1 > 1.08 || y0 < -0.10 || y1 > 1.12) continue;
           const hitsBox = placedBoxes.some(b => !(x1 < b.x0 - 0.008 || x0 > b.x1 + 0.008 || y1 < b.y0 - 0.006 || y0 > b.y1 + 0.006));
           if (hitsBox) continue;
           const hitsDot = pts.some(pt => pt.nx >= x0 - 0.016 && pt.nx <= x1 + 0.016 && pt.ny >= y0 - 0.024 && pt.ny <= y1 + 0.024);
@@ -1003,9 +1005,18 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
       const traceEls = scatterLayer.querySelectorAll ? scatterLayer.querySelectorAll("g.trace") : [];
       for (const g of traceEls) {{
         const d0 = g.__data__ && g.__data__[0];
-        const tIdx = d0 && d0.trace && typeof d0.trace.index === "number" ? d0.trace.index : -1;
+        const traceObj = d0 && d0.trace;
+        const tIdx = traceObj && typeof traceObj.index === "number" ? traceObj.index : -1;
         const st = traceMap.get(tIdx);
-        if (!st) continue;
+        if (!st) {{
+          if (traceObj && traceObj.mode === "lines" && traceObj.name !== "Pareto Frontier") {{
+            const lineEls = g.querySelectorAll ? g.querySelectorAll("path.js-line") : [];
+            for (const lineEl of lineEls) {{
+              if (lineEl.style) lineEl.style.opacity = targetKey ? "0.08" : "";
+            }}
+          }}
+          continue;
+        }}
         const pts = g.querySelectorAll ? g.querySelectorAll("path.point") : [];
         for (const ptEl of pts) {{
           if (!ptEl.style) continue;
@@ -1166,6 +1177,15 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
           gd.__aaOnModelClick(datum, divId);
         }}
       }});
+    }}
+
+    function computeSpeedBounds(values) {{
+      const sorted = (values || []).filter(v => typeof v === "number" && Number.isFinite(v)).sort((a, b) => a - b);
+      if (sorted.length < 10) return null;
+      const cmin = sorted[Math.floor(sorted.length * 0.05)];
+      const cmax = sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * 0.95))];
+      if (!Number.isFinite(cmin) || !Number.isFinite(cmax) || cmax <= cmin) return null;
+      return {{ cmin, cmax }};
     }}
 
     function renderTradeoff(divId, noteId, rows, xKey, xLabel, title, scale, includeZero, isCostChart = true, opts = {{}}) {{
@@ -1331,6 +1351,7 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
         }}
       }} else {{
         const speedOp = pointOpacity(speedRows);
+        const speedBounds = computeSpeedBounds(speedRows.map(r => r.output_tps));
         const speedIdx = traces.length;
         traces.push({{
           type: "scatter",
@@ -1346,6 +1367,7 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
             opacity: speedOp,
             color: speedRows.map(r => r.output_tps),
             colorscale: tokens.plasma,
+            ...(speedBounds ? {{ cauto: false, cmin: speedBounds.cmin, cmax: speedBounds.cmax }} : {{}}),
             showscale: speedRows.length > 0,
             colorbar: {{ title: "tok/s", thickness: 13, outlinewidth: 0 }},
             line: {{ width: 1, color: tokens.markerStroke }},
@@ -1416,7 +1438,7 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
             if (!seenIds.has(r.id)) {{ seenIds.add(r.id); autoCandidates.push(r); }}
           }}
         }}
-        const placed = placeLabels(autoCandidates, xKey, "intelligence_index", scale, bounds, candidateRows);
+        const placed = placeLabels(autoCandidates, xKey, "intelligence_index", scale, bounds, candidateRows, new Set(frontier.map(r => r.id)));
         if (placed.length > 0) {{
           traces.push({{
             type: "scatter",
