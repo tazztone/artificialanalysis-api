@@ -1413,6 +1413,143 @@ console.log(JSON.stringify({{
         self.assertEqual(res["lastClickedChildrenAfterHide"], 0)
         self.assertNotEqual(res["excludeModelsAfterHide"], "")
 
+    def test_comma_model_hide_and_custom_preset_lifecycle(self):
+        from build_charts import render_html
+
+        if not shutil.which("node"):
+            self.skipTest("node not available")
+        m1 = self._make_model("c1", "Claude Fable 5.2 (Max, Default Fallback)", 50.0, 0.2)
+        m1["model_creator"] = {"id": "anthropic", "name": "Anthropic"}
+        m2 = self._make_model("c2", "Other Model (Low, Default Fallback)", 45.0, 0.1)
+        m2["model_creator"] = {"id": "openai", "name": "OpenAI"}
+        payload = {
+            "synced_at": "2026-11-24T15:00:00+00:00",
+            "tier": "free",
+            "intelligence_index_version": 5,
+            "count": 2,
+            "data": [m1, m2],
+        }
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / "charts.html"
+            render_html(payload, out_path=out)
+            html = out.read_text(encoding="utf-8")
+        data_json = re.search(
+            r'<script id="aa-data" type="application/json">(.*?)</script>',
+            html,
+            re.S,
+        ).group(1).replace("<\\/", "</")
+        js = re.findall(r"<script>(.*?)</script>", html, re.S)[-1]
+        harness = f"""
+const DATA_TEXT = {json.dumps(data_json)};
+const els = {{}};
+const store = {{}};
+global.localStorage = {{
+  getItem(k) {{ return Object.prototype.hasOwnProperty.call(store, k) ? store[k] : null; }},
+  setItem(k, v) {{ store[k] = String(v); }},
+}};
+function mkEl(id) {{
+  return els[id] = els[id] || {{
+    id, value: "", checked: true, textContent: "", children: [], listeners: {{}},
+    appendChild(c) {{ this.children.push(c); }},
+    replaceChildren(...nodes) {{ this.children = nodes; }},
+    addEventListener(ev, fn) {{ (this.listeners[ev] = this.listeners[ev] || []).push(fn); }},
+    on(ev, fn) {{ (this.listeners[ev] = this.listeners[ev] || []).push(fn); }},
+    removeAllListeners(ev) {{ if (ev) delete this.listeners[ev]; else this.listeners = {{}}; }}
+  }};
+}}
+els["aa-data"] = {{ textContent: DATA_TEXT }};
+els["creator-filter"] = mkEl("creator-filter");
+els["creator-filter"].value = "__ALL__";
+els["date-filter"] = mkEl("date-filter");
+els["scale-filter"] = mkEl("scale-filter");
+els["scale-filter"].value = "log";
+els["zero-filter"] = mkEl("zero-filter");
+els["zero-filter"].checked = true;
+els["label-mode"] = mkEl("label-mode");
+els["label-mode"].value = "auto";
+els["search-filter"] = mkEl("search-filter");
+els["wait-metric"] = mkEl("wait-metric");
+els["wait-metric"].value = "ttfat_s";
+els["min-ii-filter"] = mkEl("min-ii-filter");
+els["min-ii-filter"].value = "0";
+els["color-mode"] = mkEl("color-mode");
+els["color-mode"].value = "speed";
+els["theme-toggle"] = mkEl("theme-toggle");
+els["theme-toggle"].value = "dark";
+els["preset-filter"] = mkEl("preset-filter");
+els["preset-filter"].value = "__NONE__";
+els["exclude-models"] = mkEl("exclude-models");
+els["show-family-lines"] = mkEl("show-family-lines");
+els["show-family-lines"].checked = false;
+const PLOTS = {{}};
+global.document = {{
+  documentElement: {{ setAttribute() {{}} }},
+  getElementById(id) {{ return els[id] || mkEl(id); }},
+  createElement() {{ return {{ value: "", textContent: "", listeners: {{}}, addEventListener(ev, fn) {{ (this.listeners[ev] = this.listeners[ev] || []).push(fn); }} }}; }},
+}};
+global.Plotly = {{
+  newPlot(id, traces, layout) {{
+    if (els[id]) els[id].listeners = {{}};
+    PLOTS[id] = {{ traces, layout }};
+  }},
+  restyle() {{}},
+}};
+{js}
+// 1. Click comma-containing model and hide it
+const datum1 = PLOTS["chart-cost"].traces.find(t => t.name === "Models").customdata.find(d => d.name.includes("Claude Fable"));
+els["chart-cost"].listeners.plotly_click[0]({{ points: [{{ customdata: datum1 }}] }});
+els["last-clicked-action"].children[0].listeners.click[0]();
+const afterCommaHideNames = PLOTS["chart-cost"].traces.find(t => t.name === "Models").customdata.map(d => d.name);
+const excludeValAfterCommaHide = els["exclude-models"].value;
+
+// 2. Save custom preset, then override via exclude-models input
+els["save-preset-name"].value = "MyPreset";
+els["save-preset-btn"].listeners.click[0]();
+const presetAfterSave = els["preset-filter"].value;
+els["exclude-models"].value = "";
+els["exclude-models"].listeners.input[0]();
+const presetAfterManualOverride = els["preset-filter"].value;
+const afterOverrideNames = PLOTS["chart-cost"].traces.find(t => t.name === "Models").customdata.map(d => d.name);
+
+// 3. Re-select custom preset, then switch away to __NONE__ -> clears exclusions
+els["preset-filter"].value = "custom:MyPreset";
+els["preset-filter"].listeners.change[0]();
+const excludeValWhenPresetSelected = els["exclude-models"].value;
+els["preset-filter"].value = "__NONE__";
+els["preset-filter"].listeners.change[0]();
+const excludeValAfterSwitchAway = els["exclude-models"].value;
+
+// 4. Re-select custom preset, then delete it -> clears exclusions
+els["preset-filter"].value = "custom:MyPreset";
+els["preset-filter"].listeners.change[0]();
+els["delete-preset-btn"].listeners.click[0]();
+const excludeValAfterDelete = els["exclude-models"].value;
+const presetAfterDelete = els["preset-filter"].value;
+
+console.log(JSON.stringify({{
+  afterCommaHideNames,
+  excludeValAfterCommaHide,
+  presetAfterSave,
+  presetAfterManualOverride,
+  afterOverrideNames,
+  excludeValWhenPresetSelected,
+  excludeValAfterSwitchAway,
+  excludeValAfterDelete,
+  presetAfterDelete,
+}}));
+"""
+        proc = subprocess.run(["node", "-e", harness], capture_output=True, text=True, check=True)
+        res = json.loads(proc.stdout)
+        self.assertEqual(res["afterCommaHideNames"], ["Other Model (Low, Default Fallback)"])
+        self.assertEqual(res["excludeValAfterCommaHide"], '"Claude Fable 5.2 (Max, Default Fallback)"')
+        self.assertEqual(res["presetAfterSave"], "custom:MyPreset")
+        self.assertEqual(res["presetAfterManualOverride"], "__NONE__")
+        self.assertEqual(len(res["afterOverrideNames"]), 2)
+        self.assertEqual(res["excludeValWhenPresetSelected"], '"Claude Fable 5.2 (Max, Default Fallback)"')
+        self.assertEqual(res["excludeValAfterSwitchAway"], "")
+        self.assertEqual(res["excludeValAfterDelete"], "")
+        self.assertEqual(res["presetAfterDelete"], "__NONE__")
+
 
 
 if __name__ == "__main__":

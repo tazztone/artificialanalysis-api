@@ -613,7 +613,25 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
       if (Array.isArray(val)) {{
         return val.map(s => String(s || "").trim().toLowerCase()).filter(Boolean);
       }}
-      return String(val || "").split(",").map(s => s.trim().toLowerCase()).filter(Boolean);
+      const s = String(val || "");
+      const terms = [];
+      let cur = "";
+      let inQuotes = false;
+      for (let i = 0; i < s.length; i++) {{
+        const ch = s[i];
+        if (ch === '"') {{
+          inQuotes = !inQuotes;
+        }} else if (ch === "," && !inQuotes) {{
+          const t = cur.trim().toLowerCase();
+          if (t) terms.push(t);
+          cur = "";
+        }} else {{
+          cur += ch;
+        }}
+      }}
+      const last = cur.trim().toLowerCase();
+      if (last) terms.push(last);
+      return terms;
     }}
 
     function applyFiltersAndExclusions(rows, state = {{}}) {{
@@ -1242,7 +1260,7 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
         cb.type = "checkbox";
         cb.value = c;
         cb.checked = true;
-        if (cb.addEventListener) cb.addEventListener("change", () => redraw());
+        if (cb.addEventListener) cb.addEventListener("change", () => {{ clearCustomPresetIfSelected(); redraw(); }});
         if (lbl.appendChild) {{
           lbl.appendChild(cb);
           lbl.appendChild(document.createTextNode ? document.createTextNode(" " + c) : Object.assign(document.createElement("span"), {{ textContent: " " + c }}));
@@ -1252,6 +1270,13 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
       }}
 
       let customPresets = loadCustomPresets();
+      let activeCustomPreset = null;
+      const clearCustomPresetIfSelected = () => {{
+        if (presetSel && (presetSel.value || "").startsWith("custom:")) {{
+          presetSel.value = "__NONE__";
+        }}
+        activeCustomPreset = null;
+      }};
       const renderCustomPresetOptions = () => {{
         if (!presetSel) return;
         if (presetSel.querySelectorAll) {{
@@ -1296,9 +1321,10 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
             btn.addEventListener("click", () => {{
               const existing = parseExcludeTerms(excludeInput ? excludeInput.value : "");
               if (!existing.includes(modelName.toLowerCase()) && excludeInput) {{
+                const formatted = modelName.includes(",") ? `"${{modelName}}"` : modelName;
                 excludeInput.value = excludeInput.value.trim()
-                  ? `${{excludeInput.value.trim()}}, ${{modelName}}`
-                  : modelName;
+                  ? `${{excludeInput.value.trim()}}, ${{formatted}}`
+                  : formatted;
               }}
               redraw();
               if (lastClickedEl.replaceChildren) lastClickedEl.replaceChildren();
@@ -1391,6 +1417,11 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
             const def = customPresets[val.slice(7)];
             setExcludedProviders(def.excludedProviders || []);
             if (excludeInput) excludeInput.value = def.excludeTerms || "";
+            activeCustomPreset = val;
+          }} else if (activeCustomPreset) {{
+            setExcludedProviders([]);
+            if (excludeInput) excludeInput.value = "";
+            activeCustomPreset = null;
           }}
           redraw();
         }});
@@ -1402,14 +1433,14 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
       }}
       const provAllBtn = document.getElementById("providers-all");
       if (provAllBtn && provAllBtn.addEventListener) {{
-        provAllBtn.addEventListener("click", () => {{ setExcludedProviders([]); redraw(); }});
+        provAllBtn.addEventListener("click", () => {{ clearCustomPresetIfSelected(); setExcludedProviders([]); redraw(); }});
       }}
       const provNoneBtn = document.getElementById("providers-none");
       if (provNoneBtn && provNoneBtn.addEventListener) {{
-        provNoneBtn.addEventListener("click", () => {{ setExcludedProviders(creators); redraw(); }});
+        provNoneBtn.addEventListener("click", () => {{ clearCustomPresetIfSelected(); setExcludedProviders(creators); redraw(); }});
       }}
       if (excludeInput && excludeInput.addEventListener) {{
-        excludeInput.addEventListener("input", redraw);
+        excludeInput.addEventListener("input", () => {{ clearCustomPresetIfSelected(); redraw(); }});
       }}
       if (savePresetBtn && savePresetBtn.addEventListener) {{
         savePresetBtn.addEventListener("click", () => {{
@@ -1422,6 +1453,7 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
           saveCustomPresets(customPresets);
           renderCustomPresetOptions();
           if (presetSel) presetSel.value = `custom:${{name}}`;
+          activeCustomPreset = `custom:${{name}}`;
           if (savePresetName) savePresetName.value = "";
           redraw();
         }});
@@ -1434,6 +1466,11 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
           saveCustomPresets(customPresets);
           renderCustomPresetOptions();
           if (presetSel) presetSel.value = "__NONE__";
+          if (activeCustomPreset === val) {{
+            setExcludedProviders([]);
+            if (excludeInput) excludeInput.value = "";
+            activeCustomPreset = null;
+          }}
           redraw();
         }});
       }}
