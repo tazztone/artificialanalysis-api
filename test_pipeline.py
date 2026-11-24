@@ -1979,7 +1979,7 @@ console.log(JSON.stringify({{ descOrder, ascOrder, csv }}));
 const DATA_TEXT = {json.dumps(data_json)};
 const els = {{}};
 const mkSvgNode = tag => ({{
-  tagName: tag, attrs: {{}}, style: {{}}, children: [],
+  tagName: tag, attrs: {{}}, style: {{ opacity: "" }}, children: [],
   setAttribute(k, v) {{ this.attrs[k] = String(v); }},
   getAttribute(k) {{ return this.attrs[k]; }},
   appendChild(c) {{ this.children.push(c); return c; }},
@@ -2237,6 +2237,193 @@ console.log(JSON.stringify({{ initialRows, footerHiddenInitial, showAllText, exp
         self.assertEqual(out["expandedRows"], 150)
         self.assertTrue(out["footerHiddenAfterExpand"])
         self.assertIn(out["hiddenModelName"], out["excludeAfterDelegatedHide"])
+
+    def test_polish_phase1_compact_inspector_preset_and_header(self):
+        from build_charts import render_html
+
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / "charts.html"
+            render_html({"synced_at": "2026-11-24T15:00:00+00:00", "tier": "free", "intelligence_index_version": 5, "count": 0, "data": []}, out_path=out)
+            html_text = out.read_text(encoding="utf-8")
+        self.assertIn('id="pareto-only"', html_text)
+        self.assertIn('<option value="__NONE__" selected>None</option>', html_text)
+        self.assertIn(".jump-nav a.is-active", html_text)
+        self.assertIn("inspector-text", html_text)
+
+    def test_polish_phase2_speed_clamp_frontier_labels_and_line_dimming(self):
+        from build_charts import render_html
+
+        if not shutil.which("node"):
+            self.skipTest("node not available")
+        models = []
+        for i in range(21):
+            m = self._make_model(f"s-{i}", f"SpeedModel {i} (Low)", 20.0 + i * 2.0, 0.1 + i * 0.1)
+            m["model_creator"] = {"id": "laba", "name": "LabA"}
+            m["performance_v3"]["mean_output_tokens_per_second"] = 10.0 if i == 0 else (750.0 if i == 20 else 50.0 + i * 10.0)
+            models.append(m)
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / "charts.html"
+            render_html({"synced_at": "2026-11-24T15:00:00+00:00", "tier": "free", "intelligence_index_version": 5, "count": len(models), "data": models}, out_path=out)
+            html_text = out.read_text(encoding="utf-8")
+        data_json = re.search(r'<script id="aa-data" type="application/json">(.*?)</script>', html_text, re.S).group(1).replace("<\\/", "</")
+        js = re.findall(r"<script>(.*?)</script>", html_text, re.S)[-1]
+        script = f"""
+const DATA_TEXT = {json.dumps(data_json)};
+const els = {{}};
+const mkSvgNode = tag => ({{
+  tagName: tag, attrs: {{}}, style: {{ opacity: "" }}, children: [],
+  setAttribute(k, v) {{ this.attrs[k] = String(v); }},
+  getAttribute(k) {{ return this.attrs[k]; }},
+  appendChild(c) {{ this.children.push(c); return c; }},
+  replaceChildren(...nodes) {{ this.children = nodes; }},
+  querySelector(sel) {{
+    if (sel === ".aa-hover-family-layer") return this.children.find(c => c.attrs && c.attrs.class === "aa-hover-family-layer") || null;
+    return null;
+  }},
+  querySelectorAll(sel) {{
+    if (sel === "g.trace") return this._traceEls || [];
+    if (sel === "path.point") return this._ptEls || [];
+    if (sel === "path.js-line") return this._lineEls || [];
+    return [];
+  }},
+}});
+const scatterLayer = mkSvgNode("g");
+const paretoLine = mkSvgNode("path");
+const famLine = mkSvgNode("path");
+const paretoTraceEl = Object.assign(mkSvgNode("g"), {{ __data__: [{{ trace: {{ index: 0, mode: "lines", name: "Pareto Frontier" }} }}], _lineEls: [paretoLine] }});
+const famTraceEl = Object.assign(mkSvgNode("g"), {{ __data__: [{{ trace: {{ index: 99, mode: "lines", name: "LabA · SpeedModel" }} }}], _lineEls: [famLine] }});
+scatterLayer._traceEls = [paretoTraceEl, famTraceEl];
+function mkEl(id) {{
+  return els[id] = els[id] || {{
+    id, value: "", checked: true, textContent: "", innerHTML: "", children: [], listeners: {{}},
+    appendChild(c) {{ this.children.push(c); }},
+    replaceChildren(...nodes) {{ this.children = nodes; }},
+    addEventListener(ev, fn) {{ (this.listeners[ev] = this.listeners[ev] || []).push(fn); }},
+    removeEventListener() {{}},
+    on(ev, fn) {{ (this.listeners[ev] = this.listeners[ev] || []).push(fn); }},
+    removeAllListeners(ev) {{ if (ev) delete this.listeners[ev]; else this.listeners = {{}}; }},
+    querySelector(sel) {{ return sel === ".scatterlayer" ? scatterLayer : null; }},
+    _fullLayout: {{ xaxis: {{ d2p: v => v * 100 }}, yaxis: {{ d2p: v => 400 - v * 5 }} }},
+  }};
+}}
+els["aa-data"] = {{ textContent: DATA_TEXT }};
+for (const id of ["creator-filter","date-filter","scale-filter","zero-filter","label-mode","search-filter","wait-metric","min-ii-filter","color-mode","theme-toggle","preset-filter","exclude-models","show-family-lines"]) mkEl(id);
+els["creator-filter"].value = "__ALL__";
+els["scale-filter"].value = "log";
+els["label-mode"].value = "auto";
+els["wait-metric"].value = "ttfat_s";
+els["min-ii-filter"].value = "0";
+els["color-mode"].value = "speed";
+els["theme-toggle"].value = "dark";
+els["preset-filter"].value = "__NONE__";
+els["show-family-lines"].checked = false;
+const PLOTS = {{}};
+global.document = {{
+  documentElement: {{ setAttribute() {{}} }},
+  getElementById(id) {{ return els[id] || mkEl(id); }},
+  createElement(tag) {{ return {{ tagName: tag, value: "", textContent: "", attrs: {{}}, children: [], listeners: {{}}, setAttribute(k, v) {{ this.attrs[k] = String(v); }}, getAttribute(k) {{ return this.attrs[k]; }}, appendChild(c) {{ this.children.push(c); }}, addEventListener(ev, fn) {{ (this.listeners[ev] = this.listeners[ev] || []).push(fn); }} }}; }},
+  createElementNS(_ns, tag) {{ return mkSvgNode(tag); }},
+}};
+global.Plotly = {{ react(id, traces, layout) {{ PLOTS[id] = {{ traces, layout }}; }}, newPlot(id, traces, layout) {{ PLOTS[id] = {{ traces, layout }}; }} }};
+{js}
+const modelsTrace = PLOTS["chart-cost"].traces.find(t => t.name === "Models");
+const datum = modelsTrace.customdata[0];
+applyFamilyHoverVisual(els["chart-cost"], els["chart-cost"].__aaHoverState, datum);
+const hoveredFamLineOp = famLine.style.opacity;
+const hoveredParetoLineOp = paretoLine.style.opacity;
+applyFamilyHoverVisual(els["chart-cost"], els["chart-cost"].__aaHoverState, null);
+const clearedFamLineOp = famLine.style.opacity;
+const frontierLbl = placeLabels(
+  [{{ id: "f1", name: "Frontier Model", x: 0.5, y: 50 }}],
+  "x", "y", "linear",
+  {{ xMin: 0, xMax: 1, yMin: 0, yMax: 100 }},
+  [{{ id: "f1", x: 0.5, y: 50 }}],
+  new Set(["f1"])
+);
+console.log(JSON.stringify({{
+  cauto: modelsTrace.marker.cauto,
+  cmin: modelsTrace.marker.cmin,
+  cmax: modelsTrace.marker.cmax,
+  hoveredFamLineOp,
+  hoveredParetoLineOp,
+  clearedFamLineOp,
+  frontierPos: frontierLbl[0].textposition,
+}}));
+"""
+        proc = subprocess.run(["node"], input=script, capture_output=True, text=True, check=True)
+        out = json.loads(proc.stdout)
+        self.assertIs(out["cauto"], False)
+        self.assertLess(out["cmin"], 100)
+        self.assertLess(out["cmax"], 750)
+        self.assertEqual(out["hoveredFamLineOp"], "0.08")
+        self.assertEqual(out["hoveredParetoLineOp"], "")
+        self.assertEqual(out["clearedFamLineOp"], "")
+        self.assertEqual(out["frontierPos"], "top left")
+
+    def test_polish_phase3_pareto_only_and_hash_state_roundtrip(self):
+        from build_charts import render_html
+
+        if not shutil.which("node"):
+            self.skipTest("node not available")
+        models = [
+            self._make_model("p1", "Frontier Low", 30.0, 0.2),
+            self._make_model("d1", "Dominated", 20.0, 0.8),
+            self._make_model("p2", "Frontier High", 50.0, 1.0),
+        ]
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / "charts.html"
+            render_html({"synced_at": "2026-11-24T15:00:00+00:00", "tier": "free", "intelligence_index_version": 5, "count": 3, "data": models}, out_path=out)
+            html_text = out.read_text(encoding="utf-8")
+        data_json = re.search(r'<script id="aa-data" type="application/json">(.*?)</script>', html_text, re.S).group(1).replace("<\\/", "</")
+        js = re.findall(r"<script>(.*?)</script>", html_text, re.S)[-1]
+        script = f"""
+const DATA_TEXT = {json.dumps(data_json)};
+const els = {{}};
+function mkEl(id) {{
+  return els[id] = els[id] || {{
+    id, value: "", checked: true, textContent: "", innerHTML: "", children: [], listeners: {{}},
+    appendChild(c) {{ this.children.push(c); }},
+    replaceChildren(...nodes) {{ this.children = nodes; }},
+    addEventListener(ev, fn) {{ (this.listeners[ev] = this.listeners[ev] || []).push(fn); }},
+    on(ev, fn) {{ (this.listeners[ev] = this.listeners[ev] || []).push(fn); }},
+    removeAllListeners(ev) {{ if (ev) delete this.listeners[ev]; else this.listeners = {{}}; }},
+  }};
+}}
+els["aa-data"] = {{ textContent: DATA_TEXT }};
+for (const id of ["creator-filter","date-filter","scale-filter","zero-filter","label-mode","search-filter","wait-metric","min-ii-filter","color-mode","theme-toggle","preset-filter","exclude-models","show-family-lines"]) mkEl(id);
+els["pareto-only"] = Object.assign(mkEl("pareto-only"), {{ type: "checkbox", checked: true }});
+els["creator-filter"].value = "__ALL__";
+els["scale-filter"].value = "log";
+els["label-mode"].value = "auto";
+els["wait-metric"].value = "ttfat_s";
+els["min-ii-filter"].value = "0";
+els["color-mode"].value = "speed";
+els["theme-toggle"].value = "dark";
+els["preset-filter"].value = "__NONE__";
+els["show-family-lines"].checked = false;
+const PLOTS = {{}};
+global.document = {{
+  documentElement: {{ setAttribute() {{}} }},
+  getElementById(id) {{ return els[id] || mkEl(id); }},
+  createElement(tag) {{ return {{ tagName: tag, value: "", textContent: "", attrs: {{}}, children: [], listeners: {{}}, setAttribute(k, v) {{ this.attrs[k] = String(v); }}, getAttribute(k) {{ return this.attrs[k]; }}, appendChild(c) {{ this.children.push(c); }}, addEventListener(ev, fn) {{ (this.listeners[ev] = this.listeners[ev] || []).push(fn); }} }}; }},
+}};
+global.Plotly = {{ react(id, traces, layout) {{ PLOTS[id] = {{ traces, layout }}; }}, newPlot(id, traces, layout) {{ PLOTS[id] = {{ traces, layout }}; }} }};
+{js}
+const modelsTrace = PLOTS["chart-cost"].traces.find(t => t.name === "Models");
+const defaultHash = serializeFilterState({{ creator: "__ALL__", scale: "log", zero: true, wait: "ttfat_s", color: "speed", labels: "auto", lines: false, pareto: false, preset: "__NONE__" }});
+const customHash = serializeFilterState({{ creator: "OpenAI", minII: "35", pareto: true, zero: false, exclProv: ["Meta", "Z AI"] }});
+const parsed = parseFilterStateHash(customHash);
+console.log(JSON.stringify({{ paretoOpacities: modelsTrace.marker.opacity, defaultHash, customHash, parsed }}));
+"""
+        proc = subprocess.run(["node"], input=script, capture_output=True, text=True, check=True)
+        out = json.loads(proc.stdout)
+        self.assertEqual(out["paretoOpacities"], [1.0, 0.1, 1.0])
+        self.assertEqual(out["defaultHash"], "")
+        self.assertIn("creator=OpenAI", out["customHash"])
+        self.assertEqual(out["parsed"]["creator"], "OpenAI")
+        self.assertIs(out["parsed"]["pareto"], True)
+        self.assertIs(out["parsed"]["zero"], False)
+        self.assertEqual(out["parsed"]["exclProv"], ["Meta", "Z AI"])
 
 
 if __name__ == "__main__":
