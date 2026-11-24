@@ -2063,7 +2063,7 @@ console.log(JSON.stringify({{ restyleCalls, opHovered, overlayChildrenHovered, i
         out = json.loads(proc.stdout)
         self.assertEqual(out["restyleCalls"], 0)
         self.assertEqual(out["opHovered"], ["1", "1", "0.12"])
-        self.assertEqual(out["overlayChildrenHovered"], ["path", "circle", "circle"])
+        self.assertEqual(out["overlayChildrenHovered"], ["path", "circle", "text", "circle", "text"])
         self.assertIn("Click to pin actions", out["inspHovered"])
         self.assertEqual(out["opAfterRelayout"], ["", "", ""])
         self.assertEqual(out["overlayAfterRelayout"], 0)
@@ -2593,6 +2593,148 @@ console.log(JSON.stringify({{
         self.assertEqual(out["swatchesLight"]["OpenAI"], "#111827")
         self.assertGreaterEqual(out["minDistDark"], 60.0)
         self.assertGreaterEqual(out["minDistLight"], 60.0)
+
+    def test_audit_phase3_hover_effort_badges_pin_persist_preset_ui_and_titles(self):
+        from build_charts import render_html
+
+        if not shutil.which("node"):
+            self.skipTest("node not available")
+        models = []
+        for i in range(10):
+            m = self._make_model(f"o-{i}", f"GPT-6.2 Astra ({['Low','Medium','High','Xhigh','Max'][i % 5]})" if i < 3 else f"OtherLab {i}", 40.0 + i, 0.2 + i * 0.2)
+            m["model_creator"] = {"id": "o" if i < 3 else f"x{i}", "name": "OpenAI" if i < 3 else f"Lab{i}"}
+            m["performance_v3"]["mean_output_tokens_per_second"] = 50.0 + i * 20.0
+            models.append(m)
+        m_based = self._make_model("hb-1", "HyperNova 60B 2605 (High, Based on gpt-oss-120b)", 38.0, 0.3)
+        m_based["model_creator"] = {"id": "m", "name": "Multiverse Computing"}
+        models.append(m_based)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / "charts.html"
+            render_html({"synced_at": "x", "tier": "free", "intelligence_index_version": 5, "count": len(models), "data": models}, out_path=out)
+            html_text = out.read_text(encoding="utf-8")
+        data_json = re.search(r'<script id="aa-data" type="application/json">(.*?)</script>', html_text, re.S).group(1).replace("<\\/", "</")
+        js = re.findall(r"<script>(.*?)</script>", html_text, re.S)[-1]
+        script = f"""
+const DATA_TEXT = {json.dumps(data_json)};
+const els = {{}};
+const mkSvgNode = tag => ({{
+  tagName: tag, attrs: {{}}, style: {{ opacity: "" }}, children: [], textContent: "",
+  setAttribute(k, v) {{ this.attrs[k] = String(v); }},
+  getAttribute(k) {{ return k in this.attrs ? this.attrs[k] : null; }},
+  appendChild(c) {{ this.children.push(c); return c; }},
+  replaceChildren(...nodes) {{ this.children = nodes; }},
+  querySelector(sel) {{
+    if (sel === ".aa-hover-family-layer") return this.children.find(c => c.attrs && c.attrs.class === "aa-hover-family-layer") || null;
+    return null;
+  }},
+  querySelectorAll() {{ return []; }},
+}});
+const scatterLayer = mkSvgNode("g");
+const ann0 = Object.assign(mkSvgNode("g"), {{ attrs: {{ "data-index": "0" }} }});
+const ann1 = Object.assign(mkSvgNode("g"), {{ attrs: {{ "data-index": "1" }} }});
+const sweetAnn = Object.assign(mkSvgNode("g"), {{ attrs: {{ "data-index": "99" }} }});
+function mkNode(tag) {{
+  const cls = new Set();
+  return {{
+    tagName: tag, value: "", textContent: "", innerHTML: "", className: "", style: {{}}, attrs: {{}}, children: [], listeners: {{}},
+    classList: {{
+      toggle(c, force) {{ if (force) cls.add(c); else cls.delete(c); }},
+      contains(c) {{ return cls.has(c); }},
+    }},
+    setAttribute(k, v) {{ this.attrs[k] = String(v); }},
+    getAttribute(k) {{ return k in this.attrs ? this.attrs[k] : null; }},
+    appendChild(c) {{ this.children.push(c); return c; }},
+    replaceChildren(...cs) {{ this.children = cs; }},
+    addEventListener(ev, fn) {{ (this.listeners[ev] = this.listeners[ev] || []).push(fn); }},
+  }};
+}}
+function mkEl(id) {{
+  return els[id] = els[id] || Object.assign(mkNode("div"), {{
+    id, checked: true, hidden: false,
+    on(ev, fn) {{ (this.listeners[ev] = this.listeners[ev] || []).push(fn); }},
+    removeAllListeners(ev) {{ if (ev) delete this.listeners[ev]; else this.listeners = {{}}; }},
+    querySelector(sel) {{ return sel === ".scatterlayer" ? scatterLayer : null; }},
+    querySelectorAll(sel) {{ return sel.includes("annotation") ? [ann0, ann1, sweetAnn] : []; }},
+    _fullLayout: {{ xaxis: {{ d2p: v => v * 100 }}, yaxis: {{ d2p: v => 400 - v * 5 }} }},
+  }});
+}}
+els["aa-data"] = {{ textContent: DATA_TEXT }};
+for (const id of ["creator-filter","date-filter","scale-filter","zero-filter","label-mode","search-filter","wait-metric","min-ii-filter","color-mode","theme-toggle","preset-filter","exclude-models","show-family-lines"]) mkEl(id);
+els["creator-filter"].value = "__ALL__";
+els["scale-filter"].value = "linear";
+els["label-mode"].value = "auto";
+els["wait-metric"].value = "ttfat_s";
+els["min-ii-filter"].value = "0";
+els["color-mode"].value = "speed";
+els["theme-toggle"].value = "dark";
+els["preset-filter"].value = "big3";
+els["show-family-lines"].checked = false;
+const docListeners = {{}};
+const PLOTS = {{}};
+global.document = {{
+  documentElement: {{ setAttribute() {{}} }},
+  getElementById(id) {{ return els[id] || mkEl(id); }},
+  createElement(tag) {{ return mkNode(tag); }},
+  createTextNode(t) {{ return {{ textContent: t }}; }},
+  createElementNS(_ns, tag) {{ return mkSvgNode(tag); }},
+  addEventListener(ev, fn) {{ (docListeners[ev] = docListeners[ev] || []).push(fn); }},
+}};
+global.Plotly = {{ react(id, traces, layout) {{ PLOTS[id] = {{ traces, layout }}; }}, newPlot(id, traces, layout) {{ PLOTS[id] = {{ traces, layout }}; }} }};
+{js}
+const speedTitle = PLOTS["chart-cost"].layout.title.text;
+const chipTexts = els["active-filters-bar"].children.map(c => c.textContent);
+const maskedOpenAI = els["provider-checkboxes"].children.find(l => l.children[0].value === "OpenAI").classList.contains("is-preset-masked");
+const maskedLab3 = els["provider-checkboxes"].children.find(l => l.children[0].value === "Lab3").classList.contains("is-preset-masked");
+
+// Switch to full dataset + creator mode to test colorbar clamping & title switch
+els["preset-filter"].value = "__NONE__";
+els["preset-filter"].listeners.change[0]();
+const speedModelsTrace = PLOTS["chart-cost"].traces.find(t => t.name === "Models");
+const clampedColorbarTitle = speedModelsTrace.marker.colorbar.title;
+els["color-mode"].value = "creator";
+els["color-mode"].listeners.change[0]();
+const creatorTitle = PLOTS["chart-cost"].layout.title.text;
+
+// Test hover effort tags, annotation dimming, persistent pin on unhover, and Esc clear
+const gd = els["chart-cost"];
+const openaiTrace = PLOTS["chart-cost"].traces.find(t => t.mode === "markers" && t.name === "OpenAI");
+const astraDatum = openaiTrace.customdata[0];
+gd.__aaHoverState.labelFamilies = [astraDatum.familyKey, "other-family"];
+gd.listeners.plotly_click[0]({{ points: [{{ customdata: astraDatum }}] }});
+gd.listeners.plotly_unhover[0]();
+const overlayAfterUnhover = scatterLayer.querySelector(".aa-hover-family-layer");
+const effortTags = overlayAfterUnhover.children.filter(c => c.tagName === "text").map(c => c.textContent);
+const ann0PinnedOp = ann0.style.opacity;
+const ann1PinnedOp = ann1.style.opacity;
+const sweetPinnedOp = sweetAnn.style.opacity;
+docListeners.keydown[0]({{ key: "Escape" }});
+const overlayCountAfterEsc = scatterLayer.querySelector(".aa-hover-family-layer").children.length;
+const ann1AfterEscOp = ann1.style.opacity;
+const parsedBased = parseEffortVariant("HyperNova 60B 2605 (High, Based on gpt-oss-120b)");
+console.log(JSON.stringify({{
+  speedTitle, creatorTitle, clampedColorbarTitle, chipTexts,
+  maskedOpenAI, maskedLab3, effortTags,
+  ann0PinnedOp, ann1PinnedOp, sweetPinnedOp,
+  overlayCountAfterEsc, ann1AfterEscOp, parsedBased
+}}));
+"""
+        out = json.loads(subprocess.run(["node"], input=script, capture_output=True, text=True, check=True).stdout)
+        self.assertIn("vs. Output Speed", out["speedTitle"])
+        self.assertIn("vs. Creator", out["creatorTitle"])
+        self.assertEqual(out["clampedColorbarTitle"], "tok/s (p5–p95)")
+        self.assertIn("× Preset: Big 3 US Labs", out["chipTexts"])
+        self.assertFalse(out["maskedOpenAI"])
+        self.assertTrue(out["maskedLab3"])
+        self.assertEqual(out["effortTags"], ["L", "M", "H"])
+        self.assertEqual(out["ann0PinnedOp"], "1")
+        self.assertEqual(out["ann1PinnedOp"], "0.16")
+        self.assertEqual(out["sweetPinnedOp"], "")
+        self.assertEqual(out["overlayCountAfterEsc"], 0)
+        self.assertEqual(out["ann1AfterEscOp"], "")
+        self.assertTrue(out["parsedBased"]["isReasoning"])
+        self.assertEqual(out["parsedBased"]["rank"], 3)
+        self.assertEqual(out["parsedBased"]["family"], "HyperNova 60B 2605")
 
 
 if __name__ == "__main__":

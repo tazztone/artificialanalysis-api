@@ -171,6 +171,7 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
     .provider-pill {{ display:inline-flex; align-items:center; gap:5px; cursor:pointer; background:var(--bg); border:1px solid var(--border); border-radius:999px; padding:2px 9px; font-size:0.78rem; }}
     .provider-pill[hidden] {{ display:none; }}
     .provider-swatch {{ width:8px; height:8px; border-radius:50%; display:inline-block; flex:0 0 auto; }}
+    .provider-pill.is-preset-masked {{ opacity:0.38; }}
     .inline-note {{ font-size:0.78rem; color:#f59e0b; }}
     main {{ padding:20px 24px; display:grid; grid-template-columns:1fr; gap:20px; max-width:1400px; margin:0 auto; }}
     .card {{ background:var(--card); border:1px solid var(--border); border-radius:10px; padding:14px; scroll-margin-top:46px; }}
@@ -590,8 +591,9 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
       return String(name ?? "").replace(/,\\s*Default Fallback(?=\\))/g, "");
     }}
 
-    const EFFORT_RE = /\\s*\\((Minimal|Low|Medium|High|Xhigh|Max|Reasoning|Non-reasoning)(?:,\\s*(?:Minimal|Low|Medium|High|Xhigh|Max|Default Fallback))*\\)\\s*$/i;
+    const EFFORT_RE = /\\s*\\((Minimal|Low|Medium|High|Xhigh|Max|Reasoning|Non-reasoning)(?:,\\s*(?:Minimal|Low|Medium|High|Xhigh|Max|Default Fallback|Based on [^)]+))*\\)\\s*$/i;
     const EFFORT_RANKS = {{ minimal: 0, low: 1, medium: 2, high: 3, xhigh: 4, max: 5, reasoning: 3 }};
+    const EFFORT_SHORT_TAGS = {{ minimal: "Min", low: "L", medium: "M", high: "H", xhigh: "Xh", max: "Max", reasoning: "R" }};
 
     function parseEffortVariant(name) {{
       const s = String(name ?? "").trim();
@@ -1049,6 +1051,20 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
 
     const TOP_FRONTIER_LABS = new Set(["OpenAI", "Anthropic", "Google", "DeepSeek", "Alibaba", "SpaceXAI", "Meta", "Z AI", "Mistral", "Kimi"]);
     const BIG3_LABS = new Set(["OpenAI", "Anthropic", "Google"]);
+    const PRESET_LABELS = {{
+      top_labs: "Top Frontier Labs",
+      big3: "Big 3 US Labs",
+      challengers: "Challenger Labs",
+      reasoning_only: "Reasoning Frontier",
+      paid_frontier: "Paid Frontier",
+    }};
+
+    function isCreatorAllowedByPreset(creator, preset) {{
+      if (preset === "big3") return BIG3_LABS.has(creator);
+      if (preset === "top_labs") return TOP_FRONTIER_LABS.has(creator);
+      if (preset === "challengers") return !BIG3_LABS.has(creator);
+      return true;
+    }}
     const CUSTOM_PRESETS_KEY = "aa_free_tier_custom_presets_v1";
     const THEME_STORAGE_KEY = "aa_free_tier_theme_v1";
 
@@ -1222,6 +1238,7 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
           opacities: scatterTraces.map(st => st.baseOpacity),
           lineX: [],
           lineY: [],
+          lineTags: [],
           lineVisible: false,
         }};
       }}
@@ -1239,11 +1256,13 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
       reasoningPts.sort((a, b) => (a.rank - b.rank) || ((a.x ?? 0) - (b.x ?? 0)));
       const lineX = reasoningPts.map(p => p.x);
       const lineY = reasoningPts.map(p => p.y);
+      const lineTags = reasoningPts.map(p => p.tag || "");
       return {{
         traceIndices,
         opacities,
         lineX,
         lineY,
+        lineTags,
         lineVisible: lineX.length >= 2,
       }};
     }}
@@ -1280,6 +1299,18 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
           }}
         }}
       }}
+      if (typeof gd.querySelectorAll === "function") {{
+        const labelFamilies = hoverState.labelFamilies || [];
+        const annEls = gd.querySelectorAll(".infolayer .annotation-text-g, .infolayer .annotation-arrow-g");
+        for (const annEl of annEls) {{
+          if (!annEl || !annEl.style) continue;
+          const idxAttr = annEl.getAttribute ? annEl.getAttribute("data-index") : null;
+          const famAttr = annEl.getAttribute ? annEl.getAttribute("data-family") : null;
+          const fam = famAttr || (idxAttr !== null && idxAttr !== undefined && idxAttr !== "" ? labelFamilies[Number(idxAttr)] : undefined);
+          if (fam === undefined) continue;
+          annEl.style.opacity = !targetKey ? "" : (fam === targetKey ? "1" : "0.16");
+        }}
+      }}
       let overlay = scatterLayer.querySelector ? scatterLayer.querySelector(".aa-hover-family-layer") : null;
       const svgNs = "http://www.w3.org/2000/svg";
       if (!overlay && typeof document !== "undefined" && typeof document.createElementNS === "function") {{
@@ -1310,10 +1341,13 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
             for (let i = 0; i < upd.lineX.length; i++) {{
               const px = toPx(xa, upd.lineX[i]);
               const py = toPx(ya, upd.lineY[i]);
-              if (Number.isFinite(px) && Number.isFinite(py)) coords.push([px, py]);
+              if (Number.isFinite(px) && Number.isFinite(py)) {{
+                coords.push([px, py, (upd.lineTags && upd.lineTags[i]) || ""]);
+              }}
             }}
             if (coords.length >= 2) {{
               const strokeColor = hoverState.hoverLineColor || "#f8fafc";
+              const haloColor = hoverState.haloColor || "#0f172a";
               const path = document.createElementNS(svgNs, "path");
               path.setAttribute("d", coords.map(([x, y], idx) => `${{idx === 0 ? "M" : "L"}} ${{x.toFixed(1)}} ${{y.toFixed(1)}}`).join(" "));
               path.setAttribute("fill", "none");
@@ -1322,7 +1356,7 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
               path.setAttribute("stroke-linecap", "round");
               path.setAttribute("stroke-linejoin", "round");
               overlay.appendChild(path);
-              for (const [cx, cy] of coords) {{
+              for (const [cx, cy, tag] of coords) {{
                 const circle = document.createElementNS(svgNs, "circle");
                 circle.setAttribute("cx", cx.toFixed(1));
                 circle.setAttribute("cy", cy.toFixed(1));
@@ -1331,6 +1365,19 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
                 circle.setAttribute("stroke", strokeColor);
                 circle.setAttribute("stroke-width", "2");
                 overlay.appendChild(circle);
+                if (tag) {{
+                  const txt = document.createElementNS(svgNs, "text");
+                  txt.setAttribute("x", (cx + 9).toFixed(1));
+                  txt.setAttribute("y", (cy + 3).toFixed(1));
+                  txt.setAttribute("fill", strokeColor);
+                  txt.setAttribute("stroke", haloColor);
+                  txt.setAttribute("stroke-width", "2.5");
+                  txt.setAttribute("paint-order", "stroke");
+                  txt.setAttribute("font-size", "9");
+                  txt.setAttribute("font-weight", "700");
+                  txt.textContent = tag;
+                  overlay.appendChild(txt);
+                }}
               }}
             }}
           }}
@@ -1381,7 +1428,7 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
           applyVisual();
         }}
       }};
-      const clearVisualHoverImmediate = () => {{
+      const restorePinnedOrClearImmediate = () => {{
         if (gd.__aaUnhoverTimer && typeof clearTimeout === "function") {{
           clearTimeout(gd.__aaUnhoverTimer);
           gd.__aaUnhoverTimer = null;
@@ -1390,8 +1437,9 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
           cancelAnimationFrame(gd.__aaRafId);
           gd.__aaRafId = null;
         }}
-        gd.__aaActiveFamilyKey = null;
-        applyFamilyHoverVisual(gd, gd.__aaHoverState, null);
+        const pinned = pinnedByChart.get(divId) || null;
+        gd.__aaActiveFamilyKey = pinned && pinned.familyKey ? pinned.familyKey : null;
+        applyFamilyHoverVisual(gd, gd.__aaHoverState, pinned);
       }};
       gd.on("plotly_hover", ev => {{
         const pt = ev && ev.points && ev.points[0];
@@ -1403,19 +1451,20 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
       gd.on("plotly_unhover", () => {{
         setInspector(divId, null);
         if (!gd.__aaHoverState) return;
+        const fallback = pinnedByChart.get(divId) || null;
         if (typeof window !== "undefined" && typeof setTimeout === "function") {{
           if (gd.__aaUnhoverTimer) clearTimeout(gd.__aaUnhoverTimer);
           gd.__aaUnhoverTimer = setTimeout(() => {{
             gd.__aaUnhoverTimer = null;
-            scheduleVisualHover(null);
+            scheduleVisualHover(pinnedByChart.get(divId) || null);
           }}, 50);
         }} else {{
-          scheduleVisualHover(null);
+          scheduleVisualHover(fallback);
         }}
       }});
-      gd.on("plotly_relayout", clearVisualHoverImmediate);
+      gd.on("plotly_relayout", restorePinnedOrClearImmediate);
       gd.__aaMouseLeave = () => {{
-        clearVisualHoverImmediate();
+        restorePinnedOrClearImmediate();
         setInspector(divId, null);
       }};
       if (typeof gd.addEventListener === "function") {{
@@ -1510,6 +1559,7 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
           familyKey: r._familyKey || JSON.stringify([r.creator, pv.family]),
           isReasoning: pv.isReasoning,
           rank: pv.rank,
+          tag: pv.tag ? (EFFORT_SHORT_TAGS[pv.tag.toLowerCase()] || pv.tag) : null,
         }};
       }};
       const isParetoLabeled = labelMode === "pareto";
@@ -1628,7 +1678,7 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
             colorscale: tokens.plasma,
             ...(speedBounds ? {{ cauto: false, cmin: speedBounds.cmin, cmax: speedBounds.cmax }} : {{}}),
             showscale: speedRows.length > 0,
-            colorbar: {{ title: "tok/s", thickness: 13, outlinewidth: 0 }},
+            colorbar: {{ title: speedBounds ? "tok/s (p5–p95)" : "tok/s", thickness: 13, outlinewidth: 0 }},
             line: {{ width: 1, color: tokens.markerStroke }},
           }},
         }});
@@ -1774,7 +1824,7 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
         line: {{ color: hoverLineColor, width: 2.5 }},
         marker: {{ size: 13, symbol: "circle-open", color: hoverLineColor, line: {{ width: 2, color: hoverLineColor }} }},
       }});
-      const hoverState = {{ hoverLineTraceIdx: traces.length - 1, scatterTraces, hoverLineColor, labelFamilies: placedLabelFamilies }};
+      const hoverState = {{ hoverLineTraceIdx: traces.length - 1, scatterTraces, hoverLineColor, haloColor: tokens.plotBg, labelFamilies: placedLabelFamilies }};
       const layoutBase = baseLayout(tokens);
       if (colorMode === "creator" || showFamilyLines) {{
         layoutBase.margin = {{ ...layoutBase.margin, t: 96 }};
@@ -2203,6 +2253,11 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
         const modelName = datum.name;
         if (divId) {{
           pinnedByChart.set(divId, datum);
+          const gd = document.getElementById(divId);
+          if (gd && gd.__aaHoverState) {{
+            gd.__aaActiveFamilyKey = datum.familyKey || null;
+            applyFamilyHoverVisual(gd, gd.__aaHoverState, datum);
+          }}
           setInspector(divId, datum, {{
             onHide: d => hideModelByName(d.name),
             onOnlyCreator: d => {{
@@ -2220,6 +2275,11 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
             onUnpin: () => {{
               pinnedByChart.delete(divId);
               setInspector(divId, null);
+              const gdUnpin = document.getElementById(divId);
+              if (gdUnpin && gdUnpin.__aaHoverState) {{
+                gdUnpin.__aaActiveFamilyKey = null;
+                applyFamilyHoverVisual(gdUnpin, gdUnpin.__aaHoverState, null);
+              }}
             }},
           }});
         }}
@@ -2434,13 +2494,24 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
           summaryEl.title = String(PAYLOAD.synced_at || "");
           if (modelCountBadge) {{
             modelCountBadge.textContent = `${{filtered.length}}/${{PAYLOAD.rows.length}} models`;
+            modelCountBadge.title = `${{chart1Plottable}} of ${{filtered.length}} filtered models have Cost/Task + II data for Chart 1`;
           }}
           if (deletePresetBtn) {{
             deletePresetBtn.disabled = !(preset && preset.startsWith("custom:"));
           }}
+          const hasCreatorPreset = preset === "big3" || preset === "top_labs" || preset === "challengers";
+          for (const item of providerItems) {{
+            const masked = hasCreatorPreset && !isCreatorAllowedByPreset(item.creator, preset);
+            if (item.lbl && item.lbl.classList && item.lbl.classList.toggle) {{
+              item.lbl.classList.toggle("is-preset-masked", masked);
+            }}
+          }}
           if (creatorOverrideNote) {{
             if (creator !== "__ALL__" && excludedProviders.has(creator)) {{
               creatorOverrideNote.textContent = `Note: "${{creator}}" is unchecked in Providers above.`;
+              creatorOverrideNote.hidden = false;
+            }} else if (hasCreatorPreset) {{
+              creatorOverrideNote.textContent = `Preset "${{PRESET_LABELS[preset] || preset}}" active — only matching labs shown.`;
               creatorOverrideNote.hidden = false;
             }} else {{
               creatorOverrideNote.textContent = "";
@@ -2462,11 +2533,14 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
           if (minII > 0) addChip(`Min II: ${{minII}}+`, () => {{ document.getElementById("min-ii-filter").value = "0"; redraw("all"); }});
           if (minDate) addChip(`Released >= ${{minDate}}`, () => {{ document.getElementById("date-filter").value = ""; redraw("all"); }});
           if (search.trim()) addChip(`Search: ${{search.trim()}}`, () => {{ document.getElementById("search-filter").value = ""; redraw("search"); }});
-          if (preset !== "__NONE__") addChip(`Preset: ${{preset.startsWith("custom:") ? preset.slice(7) : preset}}`, () => {{
-            if (presetSel) presetSel.value = "__NONE__";
-            if (activeCustomPreset) {{ setExcludedProviders([]); if (excludeInput) excludeInput.value = ""; activeCustomPreset = null; }}
-            redraw("all");
-          }});
+          if (preset !== "__NONE__") {{
+            const presetLabel = preset.startsWith("custom:") ? preset.slice(7) : (PRESET_LABELS[preset] || preset);
+            addChip(`Preset: ${{presetLabel}}`, () => {{
+              if (presetSel) presetSel.value = "__NONE__";
+              if (activeCustomPreset) {{ setExcludedProviders([]); if (excludeInput) excludeInput.value = ""; activeCustomPreset = null; }}
+              redraw("all");
+            }});
+          }}
           if (excludedProviders.size > 0) addChip(`Excluded providers (${{excludedProviders.size}})`, () => {{ clearCustomPresetIfSelected(); setExcludedProviders([]); redraw("all"); }});
           for (const term of parseExcludeTerms(excludeTerms)) {{
             addChip(`Hidden: ${{term}}`, () => {{
@@ -2493,16 +2567,17 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
             history.replaceState(null, "", nextHash || `${{location.pathname}}${{location.search}}`);
           }}
         }}
+        const colorSuffix = colorMode === "creator" ? "Creator" : "Output Speed";
         if (scope === "all" || scope === "cost" || scope === "tradeoff" || scope === "search") {{
-          renderTradeoff("chart-cost", "note-cost", filtered, "cost_per_task", "Cost per Task (USD)", "Intelligence Index vs. Cost per Task vs. Output Speed", scale, includeZero, true, tradeOpts);
-          renderTradeoff("chart-blended", "note-blended", filtered, "blended_price_3_to_1", "Blended 3:1 Price ($ / 1M tokens)", "Intelligence Index vs. Blended 3:1 Price vs. Output Speed", scale, includeZero, true, tradeOpts);
+          renderTradeoff("chart-cost", "note-cost", filtered, "cost_per_task", "Cost per Task (USD)", `Intelligence Index vs. Cost per Task vs. ${{colorSuffix}}`, scale, includeZero, true, tradeOpts);
+          renderTradeoff("chart-blended", "note-blended", filtered, "blended_price_3_to_1", "Blended 3:1 Price ($ / 1M tokens)", `Intelligence Index vs. Blended 3:1 Price vs. ${{colorSuffix}}`, scale, includeZero, true, tradeOpts);
         }}
         if (scope === "all" || scope === "wait" || scope === "tradeoff" || scope === "search") {{
           const isEst500 = waitMetric === "est_500_tok_s";
           const waitXLabel = isEst500 ? "Est. 500-Token Response Time (s)" : "Mean Time to First Answer Token (s)";
           const waitTitle = isEst500
-            ? "Intelligence Index vs. Est. 500-Token Time vs. Output Speed"
-            : "Intelligence Index vs. Wait Time (TTFAT) vs. Output Speed";
+            ? `Intelligence Index vs. Est. 500-Token Time vs. ${{colorSuffix}}`
+            : `Intelligence Index vs. Wait Time (TTFAT) vs. ${{colorSuffix}}`;
           const waitNote = isEst500
             ? "Client-side 500-token estimate per AA convention: TTFAT + 500 / output_tps (requires both TTFAT and output_tps)."
             : "Free-tier proxy for task wall time: Time to First Answer Token (TTFAT) vs. Intelligence vs. Output Speed.";
@@ -2618,6 +2693,11 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
             pinnedByChart.clear();
             for (const id of ["chart-cost", "chart-wait", "chart-blended", "chart-timeline"]) {{
               setInspector(id, null);
+              const gdEsc = document.getElementById(id);
+              if (gdEsc && gdEsc.__aaHoverState) {{
+                gdEsc.__aaActiveFamilyKey = null;
+                applyFamilyHoverVisual(gdEsc, gdEsc.__aaHoverState, null);
+              }}
             }}
           }}
         }});
