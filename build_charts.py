@@ -174,7 +174,7 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
     main {{ padding:20px 24px; display:grid; grid-template-columns:1fr; gap:20px; max-width:1400px; margin:0 auto; }}
     .card {{ background:var(--card); border:1px solid var(--border); border-radius:10px; padding:14px; scroll-margin-top:46px; }}
     .card-note {{ font-size:0.8rem; color:var(--muted); margin:4px 0 8px; }}
-    .chart {{ width:100%; height:480px; }}
+    .chart {{ width:100%; height:540px; }}
     .hover-inspector {{ display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:6px 12px; min-height:44px; box-sizing:border-box; padding:6px 12px; margin:0 0 8px; font-size:0.78rem; line-height:1.35; color:var(--muted); background:var(--inspector-bg); border:1px solid var(--border); border-radius:8px; overflow:hidden; }}
     .hover-inspector.is-pinned {{ border-color:var(--accent); color:var(--text); }}
     .inspector-text {{ flex:1 1 320px; min-width:0; }}
@@ -281,7 +281,7 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
       </label>
       <label>
         <select id="label-mode">
-          <option value="auto" selected>Labels: Auto (spaced)</option>
+          <option value="auto" selected>Labels: Families (auto)</option>
           <option value="pareto">Labels: All Pareto</option>
           <option value="off">Labels: Off</option>
         </select>
@@ -770,6 +770,215 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
           label,
           textposition: chosen.d.pos,
         }});
+      }}
+      return placed;
+    }}
+
+    function segIntersectsSeg(ax, ay, bx, by, cx, cy, dx, dy) {{
+      const ccw = (p1x, p1y, p2x, p2y, p3x, p3y) => (p3y - p1y) * (p2x - p1x) > (p2y - p1y) * (p3x - p1x);
+      return (ccw(ax, ay, cx, cy, dx, dy) !== ccw(bx, by, cx, cy, dx, dy)) &&
+             (ccw(ax, ay, bx, by, cx, cy) !== ccw(ax, ay, bx, by, dx, dy));
+    }}
+
+    function segIntersectsBox(ax, ay, bx, by, box, pad = 2) {{
+      const x0 = box.x0 - pad, x1 = box.x1 + pad, y0 = box.y0 - pad, y1 = box.y1 + pad;
+      if (Math.max(ax, bx) < x0 || Math.min(ax, bx) > x1 || Math.max(ay, by) < y0 || Math.min(ay, by) > y1) return false;
+      if ((ax >= x0 && ax <= x1 && ay >= y0 && ay <= y1) || (bx >= x0 && bx <= x1 && by >= y0 && by <= y1)) return true;
+      return segIntersectsSeg(ax, ay, bx, by, x0, y0, x1, y0) ||
+             segIntersectsSeg(ax, ay, bx, by, x1, y0, x1, y1) ||
+             segIntersectsSeg(ax, ay, bx, by, x1, y1, x0, y1) ||
+             segIntersectsSeg(ax, ay, bx, by, x0, y1, x0, y0);
+    }}
+
+    function buildFamilyLabelCandidates(candidateRows, frontierIdSet, search, matches, plotX) {{
+      const groups = new Map();
+      for (const r of (candidateRows || [])) {{
+        const pv = r._pv || parseEffortVariant(r.name);
+        const fKey = r._familyKey || JSON.stringify([r.creator, pv.family]);
+        if (!groups.has(fKey)) {{
+          groups.set(fKey, {{
+            familyKey: fKey,
+            creator: r.creator,
+            familyLabel: shortLabel(pv.family || r.name),
+            rows: [],
+          }});
+        }}
+        groups.get(fKey).rows.push(r);
+      }}
+      const items = [];
+      for (const g of groups.values()) {{
+        const descII = [...g.rows].sort((a, b) =>
+          (b.intelligence_index - a.intelligence_index) ||
+          (((b._pv && b._pv.rank) ?? -1) - ((a._pv && a._pv.rank) ?? -1)) ||
+          ((plotX(b) ?? 0) - (plotX(a) ?? 0))
+        );
+        const ascII = [...g.rows].sort((a, b) =>
+          (a.intelligence_index - b.intelligence_index) ||
+          ((plotX(a) ?? 0) - (plotX(b) ?? 0))
+        );
+        const frontierRows = descII.filter(r => frontierIdSet && frontierIdSet.has(r.id));
+        const anchors = [];
+        const seenAnchor = new Set();
+        const pushAnchor = r => {{
+          if (!r) return;
+          const key = r.id || r.name;
+          if (!seenAnchor.has(key)) {{
+            seenAnchor.add(key);
+            anchors.push(r);
+          }}
+        }};
+        pushAnchor(descII[0]);
+        pushAnchor(ascII[0]);
+        if (frontierRows.length > 0) pushAnchor(frontierRows[0]);
+        if (ascII.length >= 3) pushAnchor(ascII[Math.floor(ascII.length / 2)]);
+        items.push({{
+          familyKey: g.familyKey,
+          creator: g.creator,
+          label: g.familyLabel,
+          anchors,
+          maxII: descII[0].intelligence_index,
+          touchesFrontier: frontierRows.length > 0,
+          matchesSearch: Boolean(search) && g.rows.some(r => matches(r)),
+        }});
+      }}
+      const roundRobinByCreator = list => {{
+        const byCreator = new Map();
+        for (const it of [...list].sort((a, b) => b.maxII - a.maxII)) {{
+          if (!byCreator.has(it.creator)) byCreator.set(it.creator, []);
+          byCreator.get(it.creator).push(it);
+        }}
+        const queues = [...byCreator.values()];
+        const out = [];
+        let idx = 0;
+        let active = true;
+        while (active) {{
+          active = false;
+          for (const q of queues) {{
+            if (idx < q.length) {{
+              out.push(q[idx]);
+              active = true;
+            }}
+          }}
+          idx += 1;
+        }}
+        return out;
+      }};
+      const searchList = items.filter(it => it.matchesSearch).sort((a, b) => b.maxII - a.maxII);
+      const frontierList = roundRobinByCreator(items.filter(it => !it.matchesSearch && it.touchesFrontier));
+      const restList = roundRobinByCreator(items.filter(it => !it.matchesSearch && !it.touchesFrontier));
+      return [...searchList, ...frontierList, ...restList];
+    }}
+
+    const FAMILY_LABEL_RINGS = [26, 54, 90];
+    const FAMILY_LABEL_ANGLES = [
+      -Math.PI / 2,
+      -3 * Math.PI / 4,
+      Math.PI,
+      -Math.PI / 4,
+      3 * Math.PI / 4,
+      Math.PI / 2,
+      0,
+      Math.PI / 4,
+      -5 * Math.PI / 6,
+      -Math.PI / 6,
+      5 * Math.PI / 6,
+      Math.PI / 6,
+    ];
+
+    function placeFamilyLabels(familyGroups, xKey, yKey, scale, bounds, allPoints, opts = {{}}) {{
+      const isLog = scale === "log";
+      const getX = bounds.plotX || (r => r[xKey]);
+      const plotW = opts.plotW || 1120;
+      const plotH = opts.plotH || 400;
+      const maxLabels = opts.maxLabels || 36;
+      const pts = [];
+      for (const p of (allPoints || [])) {{
+        const pxVal = getX(p);
+        const pyVal = p[yKey];
+        if (pxVal === null || pxVal === undefined || pyVal === null || pyVal === undefined) continue;
+        if (isLog && pxVal <= 0) continue;
+        pts.push({{
+          px: normCoord(pxVal, bounds.xMin, bounds.xMax, isLog) * plotW,
+          py: (1 - normCoord(pyVal, bounds.yMin, bounds.yMax, false)) * plotH,
+        }});
+      }}
+      const placed = [];
+      const placedBoxes = [];
+      const placedSegs = [];
+      for (const grp of (familyGroups || [])) {{
+        if (placed.length >= maxLabels) break;
+        const label = grp.label;
+        const w = Math.min(200, 18 + label.length * 6.4);
+        const h = 18;
+        let best = null;
+        for (let anchorIdx = 0; anchorIdx < grp.anchors.length; anchorIdx++) {{
+          const r = grp.anchors[anchorIdx];
+          const xv = getX(r);
+          const yv = r[yKey];
+          if (xv === null || xv === undefined || yv === null || yv === undefined) continue;
+          if (isLog && xv <= 0) continue;
+          const nx = normCoord(xv, bounds.xMin, bounds.xMax, isLog);
+          const ny = normCoord(yv, bounds.yMin, bounds.yMax, false);
+          const dotPx = nx * plotW;
+          const dotPy = (1 - ny) * plotH;
+          const angles = nx > 0.78
+            ? [Math.PI, -3 * Math.PI / 4, 3 * Math.PI / 4, -5 * Math.PI / 6, 5 * Math.PI / 6, -Math.PI / 2, Math.PI / 2, -Math.PI / 4, Math.PI / 4, -Math.PI / 6, Math.PI / 6, 0]
+            : nx < 0.14
+              ? [0, -Math.PI / 4, Math.PI / 4, -Math.PI / 6, Math.PI / 6, -Math.PI / 2, Math.PI / 2, -3 * Math.PI / 4, 3 * Math.PI / 4, -5 * Math.PI / 6, 5 * Math.PI / 6, Math.PI]
+              : FAMILY_LABEL_ANGLES;
+          for (let ringIdx = 0; ringIdx < FAMILY_LABEL_RINGS.length; ringIdx++) {{
+            const rad = FAMILY_LABEL_RINGS[ringIdx];
+            for (const ang of angles) {{
+              const ax = Math.cos(ang) * rad;
+              const ay = Math.sin(ang) * rad;
+              const xanchor = ax > 6 ? "left" : (ax < -6 ? "right" : "center");
+              const yanchor = ay > 6 ? "top" : (ay < -6 ? "bottom" : "middle");
+              const tipX = dotPx + ax;
+              const tipY = dotPy + ay;
+              const x0 = xanchor === "left" ? tipX : (xanchor === "right" ? tipX - w : tipX - w / 2);
+              const y0 = yanchor === "top" ? tipY : (yanchor === "bottom" ? tipY - h : tipY - h / 2);
+              const x1 = x0 + w;
+              const y1 = y0 + h;
+              if (x0 < -20 || x1 > plotW + 32 || y0 < -36 || y1 > plotH + 36) continue;
+              const box = {{ x0, x1, y0, y1 }};
+              const hitsBox = placedBoxes.some(b => !(x1 < b.x0 - 4 || x0 > b.x1 + 4 || y1 < b.y0 - 4 || y0 > b.y1 + 4));
+              if (hitsBox) continue;
+              const hitsSegBox = placedBoxes.some(b => segIntersectsBox(dotPx, dotPy, tipX, tipY, b, 2)) ||
+                                 placedSegs.some(s => segIntersectsBox(s.x0, s.y0, s.x1, s.y1, box, 2));
+              if (hitsSegBox) continue;
+              const crossesSeg = placedSegs.some(s => segIntersectsSeg(dotPx, dotPy, tipX, tipY, s.x0, s.y0, s.x1, s.y1));
+              if (crossesSeg) continue;
+              let dotHits = 0;
+              for (const pt of pts) {{
+                if (Math.abs(pt.px - dotPx) < 1 && Math.abs(pt.py - dotPy) < 1) continue;
+                if (pt.px >= x0 - 6 && pt.px <= x1 + 6 && pt.py >= y0 - 6 && pt.py <= y1 + 6) dotHits += 1;
+              }}
+              const score = ringIdx * 18 + anchorIdx * 12 + dotHits * 45 + (ringIdx === 0 && dotHits > 0 ? 120 : 0);
+              if (!best || score < best.score) {{
+                best = {{
+                  score,
+                  row: r,
+                  familyKey: grp.familyKey,
+                  creator: grp.creator,
+                  label,
+                  anchorX: xv,
+                  anchorY: yv,
+                  ax,
+                  ay,
+                  xanchor,
+                  yanchor,
+                  touchesFrontier: grp.touchesFrontier,
+                  box,
+                  seg: {{ x0: dotPx, y0: dotPy, x1: tipX, y1: tipY }},
+                }};
+              }}
+            }}
+          }}
+        }}
+        if (!best) continue;
+        placedBoxes.push(best.box);
+        placedSegs.push(best.seg);
+        placed.push(best);
       }}
       return placed;
     }}
@@ -1464,39 +1673,40 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
           scatterTraces.push({{ traceIdx: zIdx, baseOpacity: zOp, points: zeroRows.map(makePointMeta) }});
         }}
       }}
+      const placedLabelFamilies = [];
+      const annotations = [];
       if (labelMode === "auto") {{
-        const autoCandidates = [];
-        const seenIds = new Set();
-        if (search) {{
-          const searchHits = candidateRows.filter(matches).sort((a, b) => b.intelligence_index - a.intelligence_index);
-          for (const r of searchHits) {{
-            if (!seenIds.has(r.id)) {{ seenIds.add(r.id); autoCandidates.push(r); }}
-          }}
-        }}
-        const frontierTopDown = [...frontier].sort((a, b) => b.intelligence_index - a.intelligence_index);
-        for (const r of frontierTopDown) {{
-          if (!seenIds.has(r.id)) {{ seenIds.add(r.id); autoCandidates.push(r); }}
-        }}
-        if (familyEndpoints.length > 0) {{
-          const endpointsTopDown = [...familyEndpoints].sort((a, b) => b.intelligence_index - a.intelligence_index);
-          for (const r of endpointsTopDown) {{
-            if (!seenIds.has(r.id)) {{ seenIds.add(r.id); autoCandidates.push(r); }}
-          }}
-        }}
-        const placed = placeLabels(autoCandidates, xKey, "intelligence_index", scale, bounds, candidateRows, new Set(frontier.map(r => r.id)));
-        if (placed.length > 0) {{
-          traces.push({{
-            type: "scatter",
-            mode: "text",
-            name: "Labels",
-            showlegend: false,
-            hoverinfo: "skip",
-            x: placed.map(p => p.x),
-            y: placed.map(p => p.y),
-            text: placed.map(p => p.label),
-            textposition: placed.map(p => p.textposition),
-            textfont: {{ size: 10, color: tokens.paretoLabel }},
+        const familyGroups = buildFamilyLabelCandidates(candidateRows, frontierIdSet, search, matches, plotX);
+        const placed = placeFamilyLabels(familyGroups, xKey, "intelligence_index", scale, bounds, candidateRows);
+        for (const p of placed) {{
+          const grp = topCreators.includes(p.creator) ? p.creator : "Other";
+          const cColor = familyColorMap.get(grp) || tokens.paretoLabel;
+          annotations.push({{
+            xref: "x",
+            yref: "y",
+            x: scale === "log" ? Math.log10(p.anchorX) : p.anchorX,
+            y: p.anchorY,
+            axref: "pixel",
+            ayref: "pixel",
+            ax: Math.round(p.ax),
+            ay: Math.round(p.ay),
+            xanchor: p.xanchor,
+            yanchor: p.yanchor,
+            text: escHtml(p.label),
+            showarrow: true,
+            arrowhead: 0,
+            arrowwidth: 1.1,
+            standoff: 5,
+            arrowcolor: cColor,
+            bgcolor: tokens.isLight ? "rgba(255,255,255,0.88)" : "rgba(15,23,42,0.86)",
+            bordercolor: cColor,
+            borderwidth: 1,
+            borderpad: 2,
+            font: {{ size: 10, color: tokens.text }},
+            captureevents: false,
+            name: p.familyKey,
           }});
+          placedLabelFamilies.push(p.familyKey);
         }}
       }}
       const xaxisCfg = {{ title: xLabel, type: scale, gridcolor: tokens.grid }};
@@ -1521,7 +1731,6 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
       }}
       const shapes = [];
       const images = candidateRows.length >= 4 ? buildSweetSpotImages(tokens) : [];
-      const annotations = [];
       if (candidateRows.length >= 4) {{
         annotations.push({{
           xref: "paper",
@@ -1560,7 +1769,7 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
         line: {{ color: hoverLineColor, width: 2.5 }},
         marker: {{ size: 13, symbol: "circle-open", color: hoverLineColor, line: {{ width: 2, color: hoverLineColor }} }},
       }});
-      const hoverState = {{ hoverLineTraceIdx: traces.length - 1, scatterTraces, hoverLineColor }};
+      const hoverState = {{ hoverLineTraceIdx: traces.length - 1, scatterTraces, hoverLineColor, labelFamilies: placedLabelFamilies }};
       const layoutBase = baseLayout(tokens);
       if (colorMode === "creator") {{
         layoutBase.margin = {{ ...layoutBase.margin, t: 96 }};

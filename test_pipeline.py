@@ -539,12 +539,11 @@ console.log(JSON.stringify({{
     def test_label_mode_select(self):
         models = self._sample_models()
         res_auto = self._run_chart_js(models, label_mode="auto")
-        traces_auto = res_auto["plots"]["chart-cost"]["traces"]
-        label_traces_auto = [t for t in traces_auto if t.get("mode") == "text"]
-        pareto_auto = [t for t in traces_auto if "Pareto" in t.get("name", "")][0]
-        self.assertTrue(
-            len(label_traces_auto) == 1 or pareto_auto["mode"] == "lines+text"
-        )
+        cost_auto = res_auto["plots"]["chart-cost"]
+        anns_auto = [a for a in cost_auto["layout"].get("annotations", []) if a.get("showarrow") is True]
+        pareto_auto = [t for t in cost_auto["traces"] if "Pareto" in t.get("name", "")][0]
+        self.assertTrue(len(anns_auto) >= 1)
+        self.assertEqual(pareto_auto["mode"], "lines")
 
         res_pareto = self._run_chart_js(models, label_mode="pareto")
         pareto_on = [t for t in res_pareto["plots"]["chart-cost"]["traces"] if "Pareto" in t.get("name", "")][0]
@@ -553,11 +552,13 @@ console.log(JSON.stringify({{
         self.assertTrue(pareto_on.get("textposition"))
 
         res_off = self._run_chart_js(models, label_mode="off")
-        traces_off = res_off["plots"]["chart-cost"]["traces"]
+        cost_off = res_off["plots"]["chart-cost"]
+        traces_off = cost_off["traces"]
         pareto_off = [t for t in traces_off if "Pareto" in t.get("name", "")][0]
         self.assertEqual(pareto_off["mode"], "lines")
         self.assertNotIn("marker", pareto_off)
         self.assertEqual([t for t in traces_off if t.get("mode") == "text"], [])
+        self.assertEqual([a for a in cost_off["layout"].get("annotations", []) if a.get("showarrow") is True], [])
 
     def test_search_filter_dims_non_matching_markers(self):
         models = self._sample_models()
@@ -824,18 +825,16 @@ console.log(JSON.stringify({{ costTicks, timeTicks }}));
         ]
         res = self._run_chart_js(models, scale="log", label_mode="auto")
         cost_plot = res["plots"]["chart-cost"]
-        traces = cost_plot["traces"]
-        label_traces = [t for t in traces if t.get("mode") == "text"]
-        self.assertEqual(len(label_traces), 1)
-        texts = label_traces[0]["text"]
-        positions = label_traces[0]["textposition"]
-        self.assertIn("Claude Fable 5.2 (Max)", texts)
+        anns = [a for a in cost_plot["layout"].get("annotations", []) if a.get("showarrow") is True]
+        texts = [a["text"] for a in anns]
+        self.assertIn("Claude Fable 5.2", texts)
         self.assertNotIn("Claude Fable 5.2 (Max, Default Fallback)", texts)
-        # m1 and m2 are nearly identical in (cost, II) so only one should be placed
-        self.assertNotIn("Close Overlap Model", texts)
-        # Rightmost point m1 should flip to "top left"
-        m1_idx = texts.index("Claude Fable 5.2 (Max)")
-        self.assertEqual(positions[m1_idx], "top left")
+        # m1 sits at rightmost edge (10.0) so leader line points left (ax < 0) and x is log10(10.0)
+        m1_ann = next(a for a in anns if a["text"] == "Claude Fable 5.2")
+        self.assertAlmostEqual(m1_ann["x"], math.log10(10.0), places=6)
+        self.assertLess(m1_ann["ax"], 0)
+        # Multi-ring leader placement allows nearby Close Overlap Model to also be placed cleanly without colliding
+        self.assertIn("Close Overlap Model", texts)
         # Right-side log X-axis range padding >= log10(10.2) + 0.14
         x_range = cost_plot["layout"]["xaxis"]["range"]
         self.assertGreaterEqual(x_range[1], math.log10(10.2) + 0.139)
@@ -1699,16 +1698,15 @@ console.log(JSON.stringify({{
         res = self._run_chart_js(models, scale="log", label_mode="auto", include_zero=True)
         cost_plot = res["plots"]["chart-cost"]
         traces = cost_plot["traces"]
-        label_trace = [t for t in traces if t.get("mode") == "text"][0]
-        # Both Gemini 4 Neon (Medium) and Gemini 4 Hydrogen (High) can be placed via 8-direction offsets without hitting dots
-        self.assertIn("Gemini 4 Neon (Medium)", label_trace["text"])
-        self.assertIn("Gemini 4 Hydrogen (High)", label_trace["text"])
-        # Label anchor coordinates are offset from exact dot coordinates
-        neon_idx = label_trace["text"].index("Gemini 4 Neon (Medium)")
-        self.assertFalse(
-            math.isclose(label_trace["x"][neon_idx], 0.50, rel_tol=1e-6)
-            and math.isclose(label_trace["y"][neon_idx], 52.0, rel_tol=1e-6)
-        )
+        anns = [a for a in cost_plot["layout"].get("annotations", []) if a.get("showarrow") is True]
+        texts = [a["text"] for a in anns]
+        # Both Gemini 4 Neon and Gemini 4 Hydrogen are placed via family leader-line annotations
+        self.assertIn("Gemini 4 Neon", texts)
+        self.assertIn("Gemini 4 Hydrogen", texts)
+        neon_ann = next(a for a in anns if a["text"] == "Gemini 4 Neon")
+        self.assertAlmostEqual(neon_ann["x"], math.log10(0.50), places=6)
+        self.assertAlmostEqual(neon_ann["y"], 52.0, places=6)
+        self.assertTrue(abs(neon_ann["ax"]) > 0 or abs(neon_ann["ay"]) > 0)
         # $0 log-floor tick is prepended when zero-cost models exist on log scale
         xaxis = cost_plot["layout"]["xaxis"]
         self.assertIn("$0", xaxis["ticktext"])
@@ -2424,6 +2422,72 @@ console.log(JSON.stringify({{ paretoOpacities: modelsTrace.marker.opacity, defau
         self.assertIs(out["parsed"]["pareto"], True)
         self.assertIs(out["parsed"]["zero"], False)
         self.assertEqual(out["parsed"]["exclProv"], ["Meta", "Z AI"])
+
+    def test_audit_phase1_family_labels_leader_lines_and_multi_anchor(self):
+        from build_charts import render_html
+
+        if not shutil.which("node"):
+            self.skipTest("node not available")
+
+        def mk(mid, name, creator, ii, cost):
+            m = self._make_model(mid, name, ii, cost)
+            m["model_creator"] = {"id": creator.lower(), "name": creator}
+            return m
+
+        models = [
+            mk("t1", "GPT-6.1 Terra (Low)", "OpenAI", 30.0, 0.08),
+            mk("t2", "GPT-6.1 Terra (Medium)", "OpenAI", 42.0, 0.25),
+            mk("t3", "GPT-6.1 Terra (High)", "OpenAI", 51.0, 0.70),
+            mk("n1", "Gemini 4 Neon (Low)", "Google", 44.0, 0.90),
+            mk("n2", "Gemini 4 Neon (High)", "Google", 50.0, 2.00),
+            mk("s1", "Gemini 3.5 Flash-Lite", "Google", 12.0, 0.65),
+        ]
+        res_log = self._run_chart_js(models, scale="log", label_mode="auto")
+        anns_log = [a for a in res_log["plots"]["chart-cost"]["layout"]["annotations"] if a.get("showarrow") is True]
+        texts_log = [a["text"] for a in anns_log]
+        # Exactly 1 label per family, including non-Pareto (Gemini 4 Neon) and single-point (Gemini 3.5 Flash-Lite)
+        self.assertEqual(len(texts_log), len(set(texts_log)))
+        self.assertEqual(set(texts_log), {"GPT-6.1 Terra", "Gemini 4 Neon", "Gemini 3.5 Flash-Lite"})
+        terra_ann = next(a for a in anns_log if a["text"] == "GPT-6.1 Terra")
+        self.assertAlmostEqual(terra_ann["x"], math.log10(0.70), places=6)
+
+        res_lin = self._run_chart_js(models, scale="linear", label_mode="auto")
+        anns_lin = [a for a in res_lin["plots"]["chart-cost"]["layout"]["annotations"] if a.get("showarrow") is True]
+        terra_lin = next(a for a in anns_lin if a["text"] == "GPT-6.1 Terra")
+        self.assertAlmostEqual(terra_lin["x"], 0.70, places=6)
+
+        # Verify placeFamilyLabels zero-overlap and multi-anchor fallback (to Low endpoint when Max is boxed in)
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / "charts.html"
+            render_html({"synced_at": "x", "tier": "free", "intelligence_index_version": 5, "count": 0, "data": []}, out_path=out)
+            html_text = out.read_text(encoding="utf-8")
+        js = re.findall(r"<script>(.*?)</script>", html_text, re.S)[-1]
+        fn_code = js.split("function init()")[0]
+        script = f"""
+global.document = {{ documentElement: {{ setAttribute() {{}} }}, getElementById() {{ return {{ textContent: '{{"rows":[],"capabilities":[],"intelligence_index_version":5,"synced_at":""}}' }}; }} }};
+{fn_code}
+const rows = [];
+for (let i = 0; i < 6; i++) {{
+  rows.push({{ id: "c" + i, name: "Cluster " + i, creator: "OpenAI", intelligence_index: 50 + (i % 2) * 0.2, cost_per_task: 5.0 + i * 0.01 }});
+}}
+rows.push({{ id: "m-max", name: "AnchorTest (Max)", creator: "Google", intelligence_index: 50.1, cost_per_task: 5.02 }});
+rows.push({{ id: "m-low", name: "AnchorTest (Low)", creator: "Google", intelligence_index: 20.0, cost_per_task: 0.2 }});
+preprocessRows(rows);
+const fams = buildFamilyLabelCandidates(rows, new Set(), "", () => false, r => r.cost_per_task);
+const placed = placeFamilyLabels(fams, "cost_per_task", "intelligence_index", "linear", {{ xMin: 0, xMax: 6, yMin: 10, yMax: 60, plotX: r => r.cost_per_task }}, rows);
+let overlaps = 0;
+for (let i = 0; i < placed.length; i++) {{
+  for (let j = i + 1; j < placed.length; j++) {{
+    const a = placed[i].box, b = placed[j].box;
+    if (!(a.x1 < b.x0 - 3.9 || a.x0 > b.x1 + 3.9 || a.y1 < b.y0 - 3.9 || a.y0 > b.y1 + 3.9)) overlaps++;
+  }}
+}}
+const anchorTestPlaced = placed.find(p => p.label === "AnchorTest");
+console.log(JSON.stringify({{ overlaps, anchorTestId: anchorTestPlaced && anchorTestPlaced.row.id }}));
+"""
+        out = json.loads(subprocess.run(["node", "-e", script], capture_output=True, text=True, check=True).stdout)
+        self.assertEqual(out["overlaps"], 0)
+        self.assertIsNotNone(out["anchorTestId"])
 
 
 if __name__ == "__main__":
