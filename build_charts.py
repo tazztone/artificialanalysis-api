@@ -508,6 +508,32 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
       return `${{d.getUTCFullYear()}}-${{pad(d.getUTCMonth() + 1)}}-${{pad(d.getUTCDate())}} ${{pad(d.getUTCHours())}}:${{pad(d.getUTCMinutes())}} UTC`;
     }}
 
+    let plotRevision = 0;
+
+    function plotChart(divId, traces, layout, config = {{ responsive: true }}) {{
+      const lay = {{ ...layout, datarevision: ++plotRevision }};
+      if (typeof Plotly !== "undefined" && typeof Plotly.react === "function") {{
+        return Plotly.react(divId, traces, lay, config);
+      }}
+      if (typeof Plotly !== "undefined" && typeof Plotly.newPlot === "function") {{
+        return Plotly.newPlot(divId, traces, lay, config);
+      }}
+    }}
+
+    function debounceIfBrowser(fn, delayMs = 150) {{
+      let timer = null;
+      return (...args) => {{
+        if (typeof window === "undefined" || typeof setTimeout !== "function") {{
+          return fn(...args);
+        }}
+        if (timer !== null && typeof clearTimeout === "function") clearTimeout(timer);
+        timer = setTimeout(() => {{
+          timer = null;
+          fn(...args);
+        }}, delayMs);
+      }};
+    }}
+
     function baseLayout(tokens) {{
       return {{
         paper_bgcolor: tokens.paperBg,
@@ -788,6 +814,22 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
       return `<b>${{escHtml(r.name)}}</b> (${{escHtml(r.creator)}})<br>Released: ${{escHtml(r.release_date || "n/a")}}<br>Intelligence: ${{fmt(r.intelligence_index)}}<br>Cost/Task: $${{fmt(r.cost_per_task)}}<br>Blended 3:1: $${{fmt(r.blended_price_3_to_1)}}/1M<br>Speed: ${{fmt(r.output_tps, " tok/s")}}<br>TTFAT: ${{fmt(r.ttfat_s, "s")}} (TTFT ${{fmt(r.ttft_s, "s")}})`;
     }}
 
+    function preprocessRows(rows) {{
+      for (const r of (rows || [])) {{
+        const pv = parseEffortVariant(r.name);
+        r._pv = pv;
+        r._familyKey = JSON.stringify([r.creator, pv.family]);
+        r._nameLc = String(r.name || "").toLowerCase();
+        r._creatorLc = String(r.creator || "").toLowerCase();
+        r._shortLabel = shortLabel(r.name);
+        r._hoverText = hoverText(r);
+        r.est_500_tok_s = (r.ttfat_s !== null && r.ttfat_s !== undefined && r.output_tps !== null && r.output_tps > 0)
+          ? (r.ttfat_s + 500 / r.output_tps)
+          : null;
+      }}
+      return rows;
+    }}
+
     const TOP_FRONTIER_LABS = new Set(["OpenAI", "Anthropic", "Google", "DeepSeek", "Alibaba", "SpaceXAI", "Meta", "Z AI", "Mistral", "Kimi"]);
     const BIG3_LABS = new Set(["OpenAI", "Anthropic", "Google"]);
     const CUSTOM_PRESETS_KEY = "aa_free_tier_custom_presets_v1";
@@ -896,18 +938,18 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
         if (preset === "big3" && !BIG3_LABS.has(r.creator)) return false;
         if (preset === "challengers" && BIG3_LABS.has(r.creator)) return false;
         if (preset === "reasoning_only") {{
-          const pv = parseEffortVariant(r.name);
+          const pv = r._pv || parseEffortVariant(r.name);
           if (!pv.isReasoning || pv.rank <= 1) return false;
         }}
         if (preset === "paid_frontier") {{
-          const pv = parseEffortVariant(r.name);
+          const pv = r._pv || parseEffortVariant(r.name);
           if (r.cost_per_task === 0 || r.blended_price_3_to_1 === 0 || !pv.isReasoning) return false;
         }}
 
         const allTerms = customTerms.length ? [...terms, ...customTerms] : terms;
         if (allTerms.length > 0) {{
-          const nameLc = String(r.name || "").toLowerCase();
-          const creatorLc = String(r.creator || "").toLowerCase();
+          const nameLc = r._nameLc ?? String(r.name || "").toLowerCase();
+          const creatorLc = r._creatorLc ?? String(r.creator || "").toLowerCase();
           if (allTerms.some(t => nameLc.includes(t) || creatorLc.includes(t))) return false;
         }}
         return true;
@@ -1128,7 +1170,7 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
       const colorMode = opts.colorMode || "speed";
       const tokens = opts.tokens || themeTokens("dark");
       const customNote = opts.customNote || null;
-      const matches = r => !search || r.name.toLowerCase().includes(search) || r.creator.toLowerCase().includes(search);
+      const matches = r => !search || (r._nameLc ?? r.name.toLowerCase()).includes(search) || (r._creatorLc ?? r.creator.toLowerCase()).includes(search);
       const pointOpacity = list => search ? list.map(r => matches(r) ? 0.95 : 0.16) : 0.86;
 
       const withMetrics = rows.filter(r => r[xKey] !== null && r[xKey] !== undefined && r.intelligence_index !== null && r[xKey] >= 0);
@@ -1164,11 +1206,11 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
       const traces = [];
       const scatterTraces = [];
       const makeCustomData = r => {{
-        const pv = parseEffortVariant(r.name);
+        const pv = r._pv || parseEffortVariant(r.name);
         return {{
           id: r.id,
           name: r.name,
-          familyKey: JSON.stringify([r.creator, pv.family]),
+          familyKey: r._familyKey || JSON.stringify([r.creator, pv.family]),
           isReasoning: pv.isReasoning,
           rank: pv.rank,
           creator: r.creator,
@@ -1182,11 +1224,11 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
         }};
       }};
       const makePointMeta = r => {{
-        const pv = parseEffortVariant(r.name);
+        const pv = r._pv || parseEffortVariant(r.name);
         return {{
           x: plotX(r),
           y: r.intelligence_index,
-          familyKey: JSON.stringify([r.creator, pv.family]),
+          familyKey: r._familyKey || JSON.stringify([r.creator, pv.family]),
           isReasoning: pv.isReasoning,
           rank: pv.rank,
         }};
@@ -1213,29 +1255,43 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
       if (showFamilyLines || colorMode === "creator") {{
         const familyGroups = new Map();
         for (const r of candidateRows) {{
-          const pv = parseEffortVariant(r.name);
+          const pv = r._pv || parseEffortVariant(r.name);
           if (!pv.isReasoning) continue;
-          const fKey = JSON.stringify([r.creator, pv.family]);
+          const fKey = r._familyKey || JSON.stringify([r.creator, pv.family]);
           if (!familyGroups.has(fKey)) familyGroups.set(fKey, []);
-          familyGroups.get(fKey).push({{ row: r, rank: pv.rank }});
+          familyGroups.get(fKey).push({{ row: r, rank: pv.rank, family: pv.family }});
         }}
+        const linesByCreator = new Map();
         for (const items of familyGroups.values()) {{
           if (items.length < 2) continue;
           items.sort((a, b) => (a.rank - b.rank) || ((plotX(a.row) ?? 0) - (plotX(b.row) ?? 0)) || a.row.name.localeCompare(b.row.name));
           const creator = items[0].row.creator;
           const grp = topCreators.includes(creator) ? creator : "Other";
+          if (!linesByCreator.has(grp)) linesByCreator.set(grp, []);
+          linesByCreator.get(grp).push({{ family: items[0].family, items }});
+          familyEndpoints.push(items[items.length - 1].row);
+        }}
+        for (const [grp, segs] of linesByCreator.entries()) {{
+          const xs = [];
+          const ys = [];
+          segs.forEach((seg, idx) => {{
+            if (idx > 0) {{ xs.push(null); ys.push(null); }}
+            for (const it of seg.items) {{
+              xs.push(plotX(it.row));
+              ys.push(it.row.intelligence_index);
+            }}
+          }});
           traces.push({{
             type: "scatter",
             mode: "lines",
-            name: `${{creator}} · ${{parseEffortVariant(items[0].row.name).family}}`,
-            x: items.map(it => plotX(it.row)),
-            y: items.map(it => it.row.intelligence_index),
+            name: segs.length === 1 ? `${{grp}} · ${{segs[0].family}}` : `${{grp}} · Reasoning families`,
+            x: xs,
+            y: ys,
             line: {{ color: familyColorMap.get(grp), width: 1.5 }},
             opacity: colorMode === "creator" ? 0.55 : 0.48,
             showlegend: false,
             hoverinfo: "skip",
           }});
-          familyEndpoints.push(items[items.length - 1].row);
         }}
       }}
       if (colorMode === "creator") {{
@@ -1258,7 +1314,7 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
             x: items.map(plotX),
             y: items.map(r => r.intelligence_index),
             customdata: items.map(makeCustomData),
-            text: items.map(hoverText),
+            text: items.map(r => r._hoverText ?? hoverText(r)),
             hoverinfo: "none",
             marker: {{
               size: 10,
@@ -1279,7 +1335,7 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
           x: speedRows.map(r => r[xKey]),
           y: speedRows.map(r => r.intelligence_index),
           customdata: speedRows.map(makeCustomData),
-          text: speedRows.map(hoverText),
+          text: speedRows.map(r => r._hoverText ?? hoverText(r)),
           hoverinfo: "none",
           marker: {{
             size: 10,
@@ -1302,7 +1358,7 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
             x: noSpeedRows.map(r => r[xKey]),
             y: noSpeedRows.map(r => r.intelligence_index),
             customdata: noSpeedRows.map(makeCustomData),
-            text: noSpeedRows.map(hoverText),
+            text: noSpeedRows.map(r => r._hoverText ?? hoverText(r)),
             hoverinfo: "none",
             marker: {{
               size: 10,
@@ -1324,7 +1380,7 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
             x: zeroRows.map(plotX),
             y: zeroRows.map(r => r.intelligence_index),
             customdata: zeroRows.map(makeCustomData),
-            text: zeroRows.map(hoverText),
+            text: zeroRows.map(r => r._hoverText ?? hoverText(r)),
             hoverinfo: "none",
             marker: {{
               size: 11,
@@ -1438,7 +1494,7 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
       if (colorMode === "creator") {{
         layoutBase.margin = {{ ...layoutBase.margin, t: 96 }};
       }}
-      Plotly.newPlot(divId, traces, {{
+      plotChart(divId, traces, {{
         ...layoutBase,
         title: titleObj(title),
         xaxis: xaxisCfg,
@@ -1474,7 +1530,7 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
         showarrow: false,
         font: {{ size: 14, color: tokens.muted }},
       }}] : [];
-      Plotly.newPlot("chart-capabilities", [{{
+      plotChart("chart-capabilities", [{{
         type: "heatmap",
         x: caps.map(c => c.label),
         y: scored.map(s => capLabels.get(s.row)),
@@ -1492,7 +1548,7 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
 
     function renderTimeline(rows, tokens, onModelClick, opts = {{}}) {{
       const search = (opts.search || "").trim().toLowerCase();
-      const matches = r => !search || r.name.toLowerCase().includes(search) || r.creator.toLowerCase().includes(search);
+      const matches = r => !search || (r._nameLc ?? r.name.toLowerCase()).includes(search) || (r._creatorLc ?? r.creator.toLowerCase()).includes(search);
       const valid = rows
         .filter(r => r.release_date && r.intelligence_index !== null && r.intelligence_index !== undefined)
         .sort((a, b) => a.release_date.localeCompare(b.release_date) || (a.intelligence_index - b.intelligence_index) || a.name.localeCompare(b.name));
@@ -1510,7 +1566,7 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
         name: grp,
         x: items.map(r => r.release_date),
         y: items.map(r => r.intelligence_index),
-        text: items.map(hoverText),
+        text: items.map(r => r._hoverText ?? hoverText(r)),
         customdata: items.map(r => ({{
           id: r.id, name: r.name, creator: r.creator, release_date: r.release_date,
           intelligence_index: r.intelligence_index, cost_per_task: r.cost_per_task,
@@ -1563,7 +1619,7 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
         showarrow: false,
         font: {{ size: 14, color: tokens.muted }},
       }}] : [];
-      Plotly.newPlot("chart-timeline", traces, {{
+      plotChart("chart-timeline", traces, {{
         ...timelineLayout,
         title: titleObj("Intelligence Frontier Over Time"),
         xaxis: {{ title: "Release Date", gridcolor: tokens.grid }},
@@ -1655,7 +1711,7 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
         showarrow: false,
         font: {{ size: 14, color: tokens.muted }},
       }}] : [];
-      Plotly.newPlot("chart-latency-cache", traces, {{
+      plotChart("chart-latency-cache", traces, {{
         ...baseLayout(tokens),
         barmode: "stack",
         title: titleObj("Thinking Wait Breakdown (Top 15 Thinking Wait) & Prompt-Cache Discount %"),
@@ -1739,6 +1795,8 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
       let tableSortKey = "intelligence_index";
       let tableSortDir = "desc";
       let lastFilteredRows = [];
+      let cachedFiltered = [];
+      preprocessRows(PAYLOAD.rows);
 
       const savedTheme = loadSavedTheme();
       if (savedTheme && themeSel) themeSel.value = savedTheme;
@@ -1978,7 +2036,7 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
         }});
       }}
 
-      const redraw = () => {{
+      const redraw = (scope = "all") => {{
         const creator = creatorSel.value;
         const minDate = document.getElementById("date-filter").value;
         const scale = document.getElementById("scale-filter").value;
@@ -1997,54 +2055,54 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
           document.documentElement.setAttribute("data-theme", theme);
         }}
         const tokens = themeTokens(theme);
-        const filtered = applyFiltersAndExclusions(PAYLOAD.rows, {{
-          creator,
-          minDate,
-          minII,
-          preset,
-          excludedProviders,
-          excludeTerms,
-          customPresets,
-        }}).map(r => ({{
-          ...r,
-          est_500_tok_s: (r.ttfat_s !== null && r.output_tps !== null && r.output_tps > 0)
-            ? (r.ttfat_s + 500 / r.output_tps)
-            : null,
-        }}));
+        if (scope === "all" || cachedFiltered.length === 0) {{
+          cachedFiltered = applyFiltersAndExclusions(PAYLOAD.rows, {{
+            creator,
+            minDate,
+            minII,
+            preset,
+            excludedProviders,
+            excludeTerms,
+            customPresets,
+          }});
+        }}
+        const filtered = cachedFiltered;
 
-        const hiddenCount = PAYLOAD.rows.length - filtered.length;
-        const hasExclusions = excludedProviders.size > 0 || parseExcludeTerms(excludeTerms).length > 0 || preset !== "__NONE__";
-        if (toggleExclBtn) {{
-          toggleExclBtn.textContent = hasExclusions && hiddenCount > 0
-            ? `Filter Providers / Models (${{hiddenCount}} hidden)`
-            : "Filter Providers / Models";
-        }}
+        if (scope === "all" || scope === "cost" || scope === "search") {{
+          const hiddenCount = PAYLOAD.rows.length - filtered.length;
+          const hasExclusions = excludedProviders.size > 0 || parseExcludeTerms(excludeTerms).length > 0 || preset !== "__NONE__";
+          if (toggleExclBtn) {{
+            toggleExclBtn.textContent = hasExclusions && hiddenCount > 0
+              ? `Filter Providers / Models (${{hiddenCount}} hidden)`
+              : "Filter Providers / Models";
+          }}
 
-        const chart1Plottable = filtered.filter(r =>
-          r.cost_per_task !== null &&
-          r.intelligence_index !== null &&
-          (includeZero ? r.cost_per_task >= 0 : r.cost_per_task > 0)
-        ).length;
-        const summaryEl = document.getElementById("summary-meta");
-        summaryEl.textContent =
-          `II v${{PAYLOAD.intelligence_index_version}} · ${{chart1Plottable}} plotted (Chart 1) · ${{filtered.length}}/${{PAYLOAD.rows.length}} models · synced ${{formatSyncTime(PAYLOAD.synced_at)}}`;
-        summaryEl.title = String(PAYLOAD.synced_at || "");
-        if (modelCountBadge) {{
-          modelCountBadge.textContent = `${{chart1Plottable}} plotted · ${{filtered.length}}/${{PAYLOAD.rows.length}} models`;
-        }}
-        if (deletePresetBtn) {{
-          deletePresetBtn.disabled = !(preset && preset.startsWith("custom:"));
-        }}
-        if (creatorOverrideNote) {{
-          if (creator !== "__ALL__" && excludedProviders.has(creator)) {{
-            creatorOverrideNote.textContent = `Note: "${{creator}}" is unchecked in Providers above.`;
-            creatorOverrideNote.hidden = false;
-          }} else {{
-            creatorOverrideNote.textContent = "";
-            creatorOverrideNote.hidden = true;
+          const chart1Plottable = filtered.filter(r =>
+            r.cost_per_task !== null &&
+            r.intelligence_index !== null &&
+            (includeZero ? r.cost_per_task >= 0 : r.cost_per_task > 0)
+          ).length;
+          const summaryEl = document.getElementById("summary-meta");
+          summaryEl.textContent =
+            `II v${{PAYLOAD.intelligence_index_version}} · ${{chart1Plottable}} plotted (Chart 1) · ${{filtered.length}}/${{PAYLOAD.rows.length}} models · synced ${{formatSyncTime(PAYLOAD.synced_at)}}`;
+          summaryEl.title = String(PAYLOAD.synced_at || "");
+          if (modelCountBadge) {{
+            modelCountBadge.textContent = `${{chart1Plottable}} plotted · ${{filtered.length}}/${{PAYLOAD.rows.length}} models`;
+          }}
+          if (deletePresetBtn) {{
+            deletePresetBtn.disabled = !(preset && preset.startsWith("custom:"));
+          }}
+          if (creatorOverrideNote) {{
+            if (creator !== "__ALL__" && excludedProviders.has(creator)) {{
+              creatorOverrideNote.textContent = `Note: "${{creator}}" is unchecked in Providers above.`;
+              creatorOverrideNote.hidden = false;
+            }} else {{
+              creatorOverrideNote.textContent = "";
+              creatorOverrideNote.hidden = true;
+            }}
           }}
         }}
-        if (activeFiltersBar && activeFiltersBar.replaceChildren && document.createElement) {{
+        if ((scope === "all" || scope === "search") && activeFiltersBar && activeFiltersBar.replaceChildren && document.createElement) {{
           const chips = [];
           const addChip = (label, onRemove) => {{
             const chip = document.createElement("button");
@@ -2054,21 +2112,21 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
             if (chip.addEventListener) chip.addEventListener("click", onRemove);
             chips.push(chip);
           }};
-          if (creator !== "__ALL__") addChip(`Creator: ${{creator}}`, () => {{ creatorSel.value = "__ALL__"; redraw(); }});
-          if (minII > 0) addChip(`Min II: ${{minII}}+`, () => {{ document.getElementById("min-ii-filter").value = "0"; redraw(); }});
-          if (minDate) addChip(`Released >= ${{minDate}}`, () => {{ document.getElementById("date-filter").value = ""; redraw(); }});
-          if (search.trim()) addChip(`Search: ${{search.trim()}}`, () => {{ document.getElementById("search-filter").value = ""; redraw(); }});
+          if (creator !== "__ALL__") addChip(`Creator: ${{creator}}`, () => {{ creatorSel.value = "__ALL__"; redraw("all"); }});
+          if (minII > 0) addChip(`Min II: ${{minII}}+`, () => {{ document.getElementById("min-ii-filter").value = "0"; redraw("all"); }});
+          if (minDate) addChip(`Released >= ${{minDate}}`, () => {{ document.getElementById("date-filter").value = ""; redraw("all"); }});
+          if (search.trim()) addChip(`Search: ${{search.trim()}}`, () => {{ document.getElementById("search-filter").value = ""; redraw("search"); }});
           if (preset !== "__NONE__") addChip(`Preset: ${{preset.startsWith("custom:") ? preset.slice(7) : preset}}`, () => {{
             if (presetSel) presetSel.value = "__NONE__";
             if (activeCustomPreset) {{ setExcludedProviders([]); if (excludeInput) excludeInput.value = ""; activeCustomPreset = null; }}
-            redraw();
+            redraw("all");
           }});
-          if (excludedProviders.size > 0) addChip(`Excluded providers (${{excludedProviders.size}})`, () => {{ clearCustomPresetIfSelected(); setExcludedProviders([]); redraw(); }});
+          if (excludedProviders.size > 0) addChip(`Excluded providers (${{excludedProviders.size}})`, () => {{ clearCustomPresetIfSelected(); setExcludedProviders([]); redraw("all"); }});
           for (const term of parseExcludeTerms(excludeTerms)) {{
             addChip(`Hidden: ${{term}}`, () => {{
               clearCustomPresetIfSelected();
               if (excludeInput) excludeInput.value = removeExcludeTerm(excludeInput.value, term);
-              redraw();
+              redraw("all");
             }});
           }}
           activeFiltersBar.replaceChildren(...chips);
@@ -2077,33 +2135,47 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
 
         const showFamilyLines = document.getElementById("show-family-lines").checked;
         const tradeOpts = {{ search, labelMode, colorMode, tokens, onModelClick, showFamilyLines }};
-        renderTradeoff("chart-cost", "note-cost", filtered, "cost_per_task", "Cost per Task (USD)", "Intelligence Index vs. Cost per Task vs. Output Speed", scale, includeZero, true, tradeOpts);
-
-        const isEst500 = waitMetric === "est_500_tok_s";
-        const waitXLabel = isEst500 ? "Est. 500-Token Response Time (s)" : "Mean Time to First Answer Token (s)";
-        const waitTitle = isEst500
-          ? "Intelligence Index vs. Est. 500-Token Time vs. Output Speed"
-          : "Intelligence Index vs. Wait Time (TTFAT) vs. Output Speed";
-        const waitNote = isEst500
-          ? "Client-side 500-token estimate per AA convention: TTFAT + 500 / output_tps (requires both TTFAT and output_tps)."
-          : "Free-tier proxy for task wall time: Time to First Answer Token (TTFAT) vs. Intelligence vs. Output Speed.";
-        renderTradeoff("chart-wait", "note-wait", filtered, waitMetric, waitXLabel, waitTitle, scale, includeZero, false, {{ ...tradeOpts, customNote: waitNote }});
-
-        renderTradeoff("chart-blended", "note-blended", filtered, "blended_price_3_to_1", "Blended 3:1 Price ($ / 1M tokens)", "Intelligence Index vs. Blended 3:1 Price vs. Output Speed", scale, includeZero, true, tradeOpts);
-        renderCapabilities(filtered, tokens);
-        renderTimeline(filtered, tokens, onModelClick, {{ search }});
-        renderLatencyAndCache(filtered, tokens);
-        renderModelTable(filtered);
-        pinnedByChart.clear();
-        for (const id of ["chart-cost", "chart-wait", "chart-blended", "chart-timeline"]) {{
-          setInspector(id, null);
+        if (scope === "all" || scope === "cost" || scope === "tradeoff" || scope === "search") {{
+          renderTradeoff("chart-cost", "note-cost", filtered, "cost_per_task", "Cost per Task (USD)", "Intelligence Index vs. Cost per Task vs. Output Speed", scale, includeZero, true, tradeOpts);
+          renderTradeoff("chart-blended", "note-blended", filtered, "blended_price_3_to_1", "Blended 3:1 Price ($ / 1M tokens)", "Intelligence Index vs. Blended 3:1 Price vs. Output Speed", scale, includeZero, true, tradeOpts);
+        }}
+        if (scope === "all" || scope === "wait" || scope === "tradeoff" || scope === "search") {{
+          const isEst500 = waitMetric === "est_500_tok_s";
+          const waitXLabel = isEst500 ? "Est. 500-Token Response Time (s)" : "Mean Time to First Answer Token (s)";
+          const waitTitle = isEst500
+            ? "Intelligence Index vs. Est. 500-Token Time vs. Output Speed"
+            : "Intelligence Index vs. Wait Time (TTFAT) vs. Output Speed";
+          const waitNote = isEst500
+            ? "Client-side 500-token estimate per AA convention: TTFAT + 500 / output_tps (requires both TTFAT and output_tps)."
+            : "Free-tier proxy for task wall time: Time to First Answer Token (TTFAT) vs. Intelligence vs. Output Speed.";
+          renderTradeoff("chart-wait", "note-wait", filtered, waitMetric, waitXLabel, waitTitle, scale, includeZero, false, {{ ...tradeOpts, customNote: waitNote }});
+        }}
+        if (scope === "all" || scope === "search") {{
+          renderTimeline(filtered, tokens, onModelClick, {{ search }});
+        }}
+        if (scope === "all") {{
+          renderCapabilities(filtered, tokens);
+          renderLatencyAndCache(filtered, tokens);
+          renderModelTable(filtered);
+          pinnedByChart.clear();
+          for (const id of ["chart-cost", "chart-wait", "chart-blended", "chart-timeline"]) {{
+            setInspector(id, null);
+          }}
         }}
       }};
 
+      const scopeByControl = {{
+        "wait-metric": "wait",
+        "zero-filter": "cost",
+        "scale-filter": "tradeoff",
+        "label-mode": "tradeoff",
+        "color-mode": "tradeoff",
+        "show-family-lines": "tradeoff",
+      }};
       for (const id of ["creator-filter", "date-filter", "scale-filter", "zero-filter", "color-mode", "label-mode", "wait-metric", "min-ii-filter", "theme-toggle", "show-family-lines"]) {{
         document.getElementById(id).addEventListener("change", () => {{
           if (id === "theme-toggle" && themeSel) saveTheme(themeSel.value || "dark");
-          redraw();
+          redraw(scopeByControl[id] || "all");
         }});
       }}
       if (presetSel && presetSel.addEventListener) {{
@@ -2136,7 +2208,7 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
         provNoneBtn.addEventListener("click", () => {{ clearCustomPresetIfSelected(); setExcludedProviders(creators); redraw(); }});
       }}
       if (excludeInput && excludeInput.addEventListener) {{
-        excludeInput.addEventListener("input", () => {{ clearCustomPresetIfSelected(); redraw(); }});
+        excludeInput.addEventListener("input", debounceIfBrowser(() => {{ clearCustomPresetIfSelected(); redraw("all"); }}, 150));
       }}
       if (savePresetBtn && savePresetBtn.addEventListener) {{
         savePresetBtn.addEventListener("click", () => {{
@@ -2170,7 +2242,7 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
           redraw();
         }});
       }}
-      document.getElementById("search-filter").addEventListener("input", redraw);
+      document.getElementById("search-filter").addEventListener("input", debounceIfBrowser(() => redraw("search"), 150));
       if (typeof document.addEventListener === "function") {{
         document.addEventListener("keydown", ev => {{
           if (ev.key === "/") {{
