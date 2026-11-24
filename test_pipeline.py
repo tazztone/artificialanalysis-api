@@ -1550,6 +1550,68 @@ console.log(JSON.stringify({{
         self.assertEqual(res["excludeValAfterDelete"], "")
         self.assertEqual(res["presetAfterDelete"], "__NONE__")
 
+    def test_phase3_parsing_paid_frontier_log_ticks_colorbar_and_unique_labels(self):
+        # 1. (Non-reasoning, High) family grouping + paid_frontier with cost_per_task=None & blended=0
+        m_nr = self._make_model("nr1", "Alpha 1 (Non-reasoning, High)", 40.0, 0.2)
+        m_free_blended = self._make_model("fb1", "Beta 1 (High)", 50.0, 0.0)
+        m_free_blended["pricing"]["total_cost"] = None
+        m_free_blended["pricing"]["price_1m_blended_3_to_1"] = 0
+        m_paid = self._make_model("p1", "Gamma 1 (High)", 55.0, 0.5)
+        m_paid["pricing"]["price_1m_blended_3_to_1"] = 5.0
+        # Remove output_tps on all models to test speedRows.length === 0 colorbar
+        for m in (m_nr, m_free_blended, m_paid):
+            m["performance_v3"] = {"mean_output_tokens_per_second": None, "mean_time_to_first_token_seconds": 0.5, "mean_time_to_first_answer_token_seconds": 0.5}
+
+        res = self._run_chart_js([m_nr, m_free_blended, m_paid], preset="paid_frontier")
+        cost_traces = res["plots"]["chart-cost"]["traces"]
+        models_trace = [t for t in cost_traces if t.get("name") == "Models"][0]
+        no_speed_traces = [t for t in cost_traces if t.get("y") == [55.0]]
+        self.assertEqual(models_trace["y"], [])
+        self.assertGreaterEqual(len(no_speed_traces), 1)
+        self.assertFalse(models_trace["marker"]["showscale"])
+
+        # 2. Check (Non-reasoning, High) parseEffortVariant, log ticks <0.005 & >300, and uniqueLabelMap with null id / prototype names
+        from build_charts import render_html
+        if not shutil.which("node"):
+            self.skipTest("node not available")
+        m_proto1 = self._make_model(None, "constructor", 60.0, 0.001)
+        m_proto2 = self._make_model(None, "toString", 62.0, 500.0)
+        m_proto1["evaluations"] = {"artificial_analysis_intelligence_index": 60.0, "artificial_analysis_coding_index": 50.0}
+        m_proto2["evaluations"] = {"artificial_analysis_intelligence_index": 62.0, "artificial_analysis_coding_index": 55.0}
+        payload = {"synced_at": "2026-11-24T15:00:00+00:00", "tier": "free", "intelligence_index_version": 5, "count": 2, "data": [m_nr, m_proto1, m_proto2]}
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / "charts.html"
+            render_html(payload, out_path=out)
+            html = out.read_text(encoding="utf-8")
+        js_fn_block = html.split("const PAYLOAD =")[1].split("function initDashboard")[0]
+        # Extract just helper functions from <script>
+        script = re.findall(r"<script>(.*?)</script>", html, re.S)[-1]
+        helper_js = script[:script.index("function init()")]
+        node_code = f"""
+global.document = {{ getElementById() {{ return {{ textContent: JSON.stringify({{ rows: [] }}) }}; }} }};
+{helper_js}
+const nr = parseEffortVariant("Alpha 1 (Non-reasoning, High)");
+const ticksLow = buildLogTicks(0.001, 0.004, true);
+const ticksHigh = buildLogTicks(400, 1500, true);
+const ticksTiny = buildLogTicks(1e-6, 5e-6, true);
+const umap = uniqueLabelMap([{{ id: null, name: "constructor", creator: "A" }}, {{ id: null, name: "toString", creator: "B" }}]);
+console.log(JSON.stringify({{
+  nr,
+  ticksLow: ticksLow.tickvals,
+  ticksHigh: ticksHigh.tickvals,
+  ticksTiny: ticksTiny.tickvals,
+  umapSize: umap.size,
+}}));
+"""
+        proc = subprocess.run(["node", "-e", node_code], capture_output=True, text=True, check=True)
+        hres = json.loads(proc.stdout)
+        self.assertEqual(hres["nr"]["family"], "Alpha 1")
+        self.assertFalse(hres["nr"]["isReasoning"])
+        self.assertIn(0.001, hres["ticksLow"])
+        self.assertIn(500, hres["ticksHigh"])
+        self.assertTrue(len(hres["ticksTiny"]) >= 1)
+        self.assertEqual(hres["umapSize"], 2)
+
 
 
 if __name__ == "__main__":

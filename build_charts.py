@@ -279,7 +279,7 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
     const PAYLOAD = JSON.parse(document.getElementById("aa-data").textContent);
     const PLASMA_DARK = [[0, "#0d0887"], [0.25, "#7e03a8"], [0.5, "#cc4778"], [0.75, "#f89540"], [1, "#f0f921"]];
     const PLASMA_LIGHT = [[0, "#2e1065"], [0.33, "#9d174d"], [0.66, "#ea580c"], [1, "#ca8a04"]];
-    const LOG_TICK_CANDIDATES = [0.005, 0.01, 0.02, 0.05, 0.1, 0.2, 0.3, 0.5, 1, 2, 3, 5, 10, 20, 30, 50, 100, 200, 300];
+    const LOG_TICK_CANDIDATES = [0.001, 0.002, 0.003, 0.005, 0.01, 0.02, 0.05, 0.1, 0.2, 0.3, 0.5, 1, 2, 3, 5, 10, 20, 30, 50, 100, 200, 300, 500, 1000, 2000];
 
     function themeTokens(theme) {{
       if (theme === "light") {{
@@ -396,6 +396,14 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
         }}
       }}
       if (tickvals.length === 0) {{
+        const minExp = Math.floor(Math.log10(minX));
+        const maxExp = Math.ceil(Math.log10(maxX));
+        for (let e = minExp; e <= maxExp; e++) {{
+          const v = Number((10 ** e).toPrecision(12));
+          if (v >= lo && v <= hi) tickvals.push(v);
+        }}
+      }}
+      if (tickvals.length === 0) {{
         const nearest = LOG_TICK_CANDIDATES.reduce((best, v) =>
           Math.abs(Math.log10(v) - Math.log10(minX)) < Math.abs(Math.log10(best) - Math.log10(minX)) ? v : best
         );
@@ -409,7 +417,7 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
       return String(name ?? "").replace(/,\\s*Default Fallback(?=\\))/g, "");
     }}
 
-    const EFFORT_RE = /\\s*\\((Minimal|Low|Medium|High|Xhigh|Max|Reasoning|Non-reasoning)(?:,\\s*Default Fallback)?\\)\\s*$/i;
+    const EFFORT_RE = /\\s*\\((Minimal|Low|Medium|High|Xhigh|Max|Reasoning|Non-reasoning)(?:,\\s*(?:Low|Medium|High|Default Fallback))*\\)\\s*$/i;
     const EFFORT_RANKS = {{ minimal: 0, low: 1, medium: 2, high: 3, xhigh: 4, max: 5, reasoning: 3 }};
 
     function parseEffortVariant(name) {{
@@ -457,10 +465,10 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
     const FALLBACK_CREATOR_COLORS = ["#0ea5e9", "#f43f5e", "#14b8a6", "#8b5cf6", "#f59e0b", "#84cc16", "#e11d48", "#0284c7"];
 
     function selectTopCreators(rows, maxCount = 9) {{
-      const counts = {{}};
-      for (const r of rows) counts[r.creator] = (counts[r.creator] || 0) + 1;
-      const picked = AA_FRONTIER_COMPANIES.filter(c => counts[c]).slice(0, maxCount);
-      const rest = Object.entries(counts)
+      const counts = new Map();
+      for (const r of rows) counts.set(r.creator, (counts.get(r.creator) || 0) + 1);
+      const picked = AA_FRONTIER_COMPANIES.filter(c => counts.has(c)).slice(0, maxCount);
+      const rest = [...counts.entries()]
         .filter(([c]) => !picked.includes(c))
         .sort((a, b) => (b[1] - a[1]) || a[0].localeCompare(b[0]))
         .map(x => x[0]);
@@ -485,13 +493,6 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
       }}
       map.set("Other", base.Other);
       return map;
-    }}
-
-    function median(vals) {{
-      if (!vals.length) return null;
-      const s = [...vals].sort((a, b) => a - b);
-      const mid = Math.floor(s.length / 2);
-      return s.length % 2 === 1 ? s[mid] : (s[mid - 1] + s[mid]) / 2;
     }}
 
     function normCoord(val, min, max, isLog) {{
@@ -542,7 +543,7 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
 
     function paretoFrontier(points, xKey, yKey) {{
       const valid = points
-        .filter(p => p[xKey] !== null && p[yKey] !== null && p[xKey] >= 0)
+        .filter(p => p[xKey] !== null && p[xKey] !== undefined && p[yKey] !== null && p[yKey] !== undefined && p[xKey] >= 0)
         .sort((a, b) => (a[xKey] - b[xKey]) || (b[yKey] - a[yKey]));
       const out = [];
       let bestY = -Infinity;
@@ -562,15 +563,15 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
     }}
 
     function uniqueLabelMap(rows) {{
-      const nameCounts = {{}};
-      for (const r of rows) nameCounts[r.name] = (nameCounts[r.name] || 0) + 1;
-      const baseLabels = rows.map(r => (nameCounts[r.name] > 1 ? `${{r.name}} (${{r.creator}})` : r.name));
-      const baseCounts = {{}};
-      for (const lbl of baseLabels) baseCounts[lbl] = (baseCounts[lbl] || 0) + 1;
+      const nameCounts = new Map();
+      for (const r of rows) nameCounts.set(r.name, (nameCounts.get(r.name) || 0) + 1);
+      const baseLabels = rows.map(r => (nameCounts.get(r.name) > 1 ? `${{r.name}} (${{r.creator}})` : r.name));
+      const baseCounts = new Map();
+      for (const lbl of baseLabels) baseCounts.set(lbl, (baseCounts.get(lbl) || 0) + 1);
       const out = new Map();
       rows.forEach((r, i) => {{
-        const lbl = baseCounts[baseLabels[i]] > 1 ? `${{baseLabels[i]}} [${{r.id}}]` : baseLabels[i];
-        out.set(r.id, lbl);
+        const lbl = baseCounts.get(baseLabels[i]) > 1 ? `${{baseLabels[i]}} [${{r.id}}]` : baseLabels[i];
+        out.set(r, lbl);
       }});
       return out;
     }}
@@ -664,7 +665,7 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
         }}
         if (preset === "paid_frontier") {{
           const pv = parseEffortVariant(r.name);
-          if (r.cost_per_task === 0 || !pv.isReasoning) return false;
+          if (r.cost_per_task === 0 || r.blended_price_3_to_1 === 0 || !pv.isReasoning) return false;
         }}
 
         const allTerms = customTerms.length ? [...terms, ...customTerms] : terms;
@@ -919,7 +920,7 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
             opacity: speedOp,
             color: speedRows.map(r => r.output_tps),
             colorscale: tokens.plasma,
-            showscale: true,
+            showscale: speedRows.length > 0,
             colorbar: {{ title: "tok/s" }},
             line: {{ width: 1, color: tokens.markerStroke }},
           }},
@@ -1080,7 +1081,7 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
       Plotly.newPlot("chart-capabilities", [{{
         type: "heatmap",
         x: caps.map(c => c.label),
-        y: scored.map(s => capLabels.get(s.row.id)),
+        y: scored.map(s => capLabels.get(s.row)),
         z: scored.map(s => caps.map(c => s.row[c.key])),
         colorscale: tokens.capColorscale,
         hoverongaps: false,
@@ -1096,8 +1097,6 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
       const valid = rows
         .filter(r => r.release_date && r.intelligence_index !== null)
         .sort((a, b) => a.release_date.localeCompare(b.release_date) || (a.intelligence_index - b.intelligence_index) || a.name.localeCompare(b.name));
-      const counts = {{}};
-      for (const r of valid) counts[r.creator] = (counts[r.creator] || 0) + 1;
       const topCreators = selectTopCreators(valid, 9);
       const colorMap = creatorColorMap(topCreators, tokens);
       const byGroup = {{}};
@@ -1196,7 +1195,7 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
           orientation: "h",
           name: "TTFT (s)",
           x: waitTop.map(r => r.ttft_s),
-          y: waitTop.map(r => waitLabels.get(r.id)),
+          y: waitTop.map(r => waitLabels.get(r)),
           marker: {{ color: "#38bdf8" }},
           xaxis: "x",
           yaxis: "y",
@@ -1206,7 +1205,7 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
           orientation: "h",
           name: "Thinking Wait (TTFAT - TTFT, s)",
           x: waitTop.map(r => r.thinking_wait_s),
-          y: waitTop.map(r => waitLabels.get(r.id)),
+          y: waitTop.map(r => waitLabels.get(r)),
           marker: {{ color: "#f59e0b" }},
           xaxis: "x",
           yaxis: "y",
@@ -1216,7 +1215,7 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
           orientation: "h",
           name: "Cache Discount %",
           x: cacheTop.map(r => r.cache_discount_pct),
-          y: cacheTop.map(r => cacheLabels.get(r.id)),
+          y: cacheTop.map(r => cacheLabels.get(r)),
           marker: {{ color: "#34d399" }},
           xaxis: "x2",
           yaxis: "y2",
