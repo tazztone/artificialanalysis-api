@@ -211,6 +211,9 @@ class ChartTests(unittest.TestCase):
                     "mean_time_to_first_token_seconds": 1.5,
                     "mean_time_to_first_answer_token_seconds": 6.5,
                 },
+                "performance": {
+                    "median_end_to_end_response_time_seconds": 12.5,
+                },
             },
         ]
 
@@ -390,7 +393,7 @@ console.log(JSON.stringify({{
   }}
 }}));
 """
-        proc = subprocess.run(["node", "-e", harness], capture_output=True, text=True, check=True)
+        proc = subprocess.run(["node"], input=harness, capture_output=True, text=True, check=True)
         return json.loads(proc.stdout)
 
     def test_zero_cost_models_plotted_on_log_scale_and_toggled_by_checkbox(self):
@@ -754,7 +757,9 @@ console.log(JSON.stringify({{
             finally:
                 os.chdir(old_cwd)
 
-    def _make_model(self, mid, name, ii, cost_task, ttfat=2.0, tps=60.0):
+    def _make_model(self, mid, name, ii, cost_task, ttfat=2.0, tps=60.0, e2e=None):
+        if e2e is None:
+            e2e = round(ttfat + 5.0, 2)
         return {
             "id": mid,
             "name": name,
@@ -771,6 +776,9 @@ console.log(JSON.stringify({{
                 "mean_output_tokens_per_second": tps,
                 "mean_time_to_first_token_seconds": 0.5,
                 "mean_time_to_first_answer_token_seconds": ttfat,
+            },
+            "performance": {
+                "median_end_to_end_response_time_seconds": e2e,
             },
         }
 
@@ -1410,7 +1418,7 @@ console.log(JSON.stringify({{
   excludeModelsAfterHide: els["exclude-models"].value,
 }}));
 """
-        proc = subprocess.run(["node", "-e", harness], capture_output=True, text=True, check=True)
+        proc = subprocess.run(["node"], input=harness, capture_output=True, text=True, check=True)
         res = json.loads(proc.stdout)
         self.assertIn("Paid Model", res["costInspectorHovered"])
         self.assertIn("Hover a point", res["costInspectorUnhovered"])
@@ -1546,7 +1554,7 @@ console.log(JSON.stringify({{
   presetAfterDelete,
 }}));
 """
-        proc = subprocess.run(["node", "-e", harness], capture_output=True, text=True, check=True)
+        proc = subprocess.run(["node"], input=harness, capture_output=True, text=True, check=True)
         res = json.loads(proc.stdout)
         self.assertEqual(res["afterCommaHideNames"], ["Other Model (Low, Default Fallback)"])
         self.assertEqual(res["excludeValAfterCommaHide"], '"Claude Fable 5.2 (Max, Default Fallback)"')
@@ -1815,7 +1823,7 @@ els["creator-filter"].listeners.change[0]();
 const chipTexts = els["active-filters-bar"].children.map(c => c.textContent);
 console.log(JSON.stringify({{ restoredTheme, deleteDisabledInitially, providerHiddenStates, chipTexts }}));
 """
-        proc = subprocess.run(["node", "-e", harness], capture_output=True, text=True, check=True)
+        proc = subprocess.run(["node"], input=harness, capture_output=True, text=True, check=True)
         out = json.loads(proc.stdout)
         self.assertEqual(out["restoredTheme"], "light")
         self.assertTrue(out["deleteDisabledInitially"])
@@ -1915,7 +1923,7 @@ const emptyTlAnn = PLOTS["chart-timeline"].layout.annotations[0].text;
 
 console.log(JSON.stringify({{ tlGoogleOp, tlOpenAIOp, pinnedClass, pinBtns, afterUnhoverHTML, afterEscHTML, emptyCostAnn, emptyTlAnn }}));
 """
-        proc = subprocess.run(["node", "-e", harness], capture_output=True, text=True, check=True)
+        proc = subprocess.run(["node"], input=harness, capture_output=True, text=True, check=True)
         out = json.loads(proc.stdout)
         self.assertEqual(out["tlGoogleOp"], [0.95])
         self.assertEqual(out["tlOpenAIOp"], [0.16])
@@ -2230,7 +2238,7 @@ const showAllText = els["table-show-all-btn"].textContent;
 els["table-show-all-btn"].listeners.click[0]();
 const expandedRows = tbody.children.length;
 const footerHiddenAfterExpand = els["table-footer"].hidden;
-const firstRowHideBtn = tbody.children[0].children[9].children[0];
+const firstRowHideBtn = tbody.children[0].children[tbody.children[0].children.length - 1].children[0];
 const hiddenModelName = firstRowHideBtn.getAttribute("data-name");
 tbody.listeners.click[0]({{ target: firstRowHideBtn }});
 const excludeAfterDelegatedHide = els["exclude-models"].value;
@@ -2417,7 +2425,7 @@ global.document = {{
 global.Plotly = {{ react(id, traces, layout) {{ PLOTS[id] = {{ traces, layout }}; }}, newPlot(id, traces, layout) {{ PLOTS[id] = {{ traces, layout }}; }} }};
 {js}
 const modelsTrace = PLOTS["chart-cost"].traces.find(t => t.name === "Models");
-const defaultHash = serializeFilterState({{ creator: "__ALL__", scale: "log", zero: true, wait: "ttfat_s", color: "speed", labels: "auto", lines: false, pareto: false, preset: "__NONE__" }});
+const defaultHash = serializeFilterState({{ creator: "__ALL__", scale: "log", zero: true, wait: "e2e_s", color: "speed", labels: "auto", lines: false, pareto: false, preset: "__NONE__" }});
 const customHash = serializeFilterState({{ creator: "OpenAI", minII: "35", pareto: true, zero: false, exclProv: ["Meta", "Z AI"] }});
 const parsed = parseFilterStateHash(customHash);
 console.log(JSON.stringify({{ paretoOpacities: modelsTrace.marker.opacity, defaultHash, customHash, parsed }}));
@@ -2923,6 +2931,78 @@ console.log(JSON.stringify({{ placedCount, lineNames }}));
                 self.assertGreaterEqual(real_out["placedCount"], min_placed)
                 if "Other" in real_out["lineNames"]:
                     self.assertEqual(real_out["lineNames"][-1], "Other")
+
+    def test_phase1_e2e_and_token_proxies_extraction(self):
+        from build_charts import extract_chart_rows
+
+        rows = extract_chart_rows(self._sample_models())
+        zero, paid = rows[0], rows[1]
+        self.assertIsNone(zero["e2e_s"])
+        self.assertIsNone(zero["out_equiv_tokens_k"])
+        self.assertIsNone(zero["est_task_gen_s"])
+
+        self.assertEqual(paid["e2e_s"], 12.5)
+        # cost_per_task = 1.25, p_out = 10.0 -> (1.25 / 10.0) * 1000 = 125.0k
+        self.assertEqual(paid["out_equiv_tokens_k"], 125.0)
+        # 125_000 / 90.0 = 1388.89s
+        self.assertAlmostEqual(paid["est_task_gen_s"], 1388.89, places=2)
+
+    def test_phase1_wait_metric_and_color_time_mode(self):
+        if not shutil.which("node"):
+            self.skipTest("node not available")
+        m1 = self._make_model("m1", "Alpha", 45.0, 2.0, ttfat=1.5, tps=100.0, e2e=10.0)
+        m2 = self._make_model("m2", "Beta", 55.0, 4.0, ttfat=5.0, tps=50.0, e2e=40.0)
+        # m1: out_equiv_k = (2/2)*1000 = 1000k, est_task_gen_s = 1_000_000 / 100 = 10000s
+        # m2: out_equiv_k = (4/2)*1000 = 2000k, est_task_gen_s = 2_000_000 / 50 = 40000s
+        res_e2e = self._run_chart_js([m1, m2], wait_metric="e2e_s", color_mode="time")
+        wait_e2e = [t for t in res_e2e["plots"]["chart-wait"]["traces"] if t.get("name") == "Models"][0]
+        self.assertEqual(wait_e2e["x"], [10.0, 40.0])
+        self.assertIn("E2E", res_e2e["plots"]["chart-wait"]["layout"]["title"]["text"])
+        # chart-wait in colorMode=time colors by log10(cost_per_task)
+        self.assertEqual(wait_e2e["marker"]["colorbar"]["title"], "Cost/Task ($)")
+        self.assertTrue(wait_e2e["marker"]["reversescale"])
+
+        cost_time = [t for t in res_e2e["plots"]["chart-cost"]["traces"] if t.get("name") == "Models"][0]
+        self.assertEqual(cost_time["marker"]["colorbar"]["title"], "E2E (s)")
+        self.assertEqual([round(c, 4) for c in cost_time["marker"]["color"]], [1.0, round(math.log10(40.0), 4)])
+
+        res_gen = self._run_chart_js([m1, m2], wait_metric="est_task_gen_s", color_mode="time")
+        wait_gen = [t for t in res_gen["plots"]["chart-wait"]["traces"] if t.get("name") == "Models"][0]
+        self.assertEqual(wait_gen["x"], [10000.0, 40000.0])
+        self.assertIn("Est. Task Gen Time*", res_gen["plots"]["chart-wait"]["layout"]["title"]["text"])
+
+    def test_phase1_table_inspector_and_csv_include_e2e_and_tokens(self):
+        from build_charts import render_html
+
+        if not shutil.which("node"):
+            self.skipTest("node not available")
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / "charts.html"
+            render_html({"synced_at": "2026-11-24T15:00:00+00:00", "tier": "free", "intelligence_index_version": 5, "count": 2, "data": self._sample_models()}, out_path=out)
+            html_text = out.read_text(encoding="utf-8")
+        for col in ('data-sort="e2e_s"', 'data-sort="out_equiv_tokens_k"', 'data-sort="est_task_gen_s"'):
+            self.assertIn(col, html_text)
+        js = re.findall(r"<script>(.*?)</script>", html_text, re.S)[-1]
+        fn_code = js.split("function init()")[0]
+        script = f"""
+global.document = {{
+  documentElement: {{ setAttribute() {{}} }},
+  getElementById() {{ return {{ textContent: '{{"rows":[],"capabilities":[],"intelligence_index_version":5,"synced_at":""}}' }}; }},
+}};
+{fn_code}
+const rows = preprocessRows([
+  {{ name: 'Paid', creator: 'Acme', release_date: '2026-09-28', intelligence_index: 35, cost_per_task: 1.25, price_1m_output: 10, blended_price_3_to_1: 4, output_tps: 90, ttfat_s: 6.5, ttft_s: 1.5, e2e_s: 12.5, cache_discount_pct: 75 }},
+]);
+const insp = formatInspectorData(rows[0], false);
+const csv = buildFilteredCsv(rows);
+console.log(JSON.stringify({{ insp, csv }}));
+"""
+        out = json.loads(subprocess.run(["node"], input=script, capture_output=True, text=True, check=True).stdout)
+        self.assertIn("E2E: 12.5s", out["insp"])
+        self.assertIn("Out-Equiv Tok: 125k", out["insp"])
+        self.assertIn("Est. Gen*: 23.1m", out["insp"])
+        self.assertIn("E2E (s),Out-Equiv Tok/Task (k),Est. Task Gen* (s)", out["csv"])
+        self.assertIn("12.5,125,1388.89", out["csv"])
 
 
 if __name__ == "__main__":

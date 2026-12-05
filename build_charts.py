@@ -55,6 +55,18 @@ def extract_chart_rows(models: list[dict]) -> list[dict]:
             if ttfat is not None and ttft is not None
             else None
         )
+        perf = m.get("performance") or {}
+        e2e_s = perf.get("median_end_to_end_response_time_seconds")
+        out_equiv_tokens_k = (
+            round((cost_per_task / p_out) * 1000.0, 2)
+            if cost_per_task is not None and cost_per_task > 0 and p_out is not None and p_out > 0
+            else None
+        )
+        est_task_gen_s = (
+            round(((cost_per_task / p_out) * 1_000_000.0) / tps, 2)
+            if cost_per_task is not None and cost_per_task > 0 and p_out is not None and p_out > 0 and tps is not None and tps > 0
+            else None
+        )
 
         creator_obj = m.get("model_creator")
         creator = (
@@ -81,6 +93,9 @@ def extract_chart_rows(models: list[dict]) -> list[dict]:
             "ttft_s": ttft,
             "ttfat_s": ttfat,
             "thinking_wait_s": thinking_wait,
+            "e2e_s": e2e_s,
+            "out_equiv_tokens_k": out_equiv_tokens_k,
+            "est_task_gen_s": est_task_gen_s,
         }
         for short_key, api_key, _ in CAPABILITY_FIELDS:
             row[f"cap_{short_key}"] = evals.get(api_key)
@@ -270,15 +285,18 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
           <option value="linear">Linear</option>
         </select>
       </label>
-      <label>Wait:
+      <label>Time:
         <select id="wait-metric">
-          <option value="ttfat_s" selected>TTFAT (s)</option>
+          <option value="e2e_s" selected>E2E Response (s)</option>
+          <option value="est_task_gen_s">Est. Task Gen* (s)</option>
+          <option value="ttfat_s">TTFAT (s)</option>
           <option value="est_500_tok_s">Est. 500-tok (s)</option>
         </select>
       </label>
       <label>
         <select id="color-mode">
           <option value="speed" selected>Color: Speed (tok/s)</option>
+          <option value="time">Color: Time (selected)</option>
           <option value="creator">Color: Creator + Family Lines</option>
         </select>
       </label>
@@ -362,6 +380,9 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
               <th data-sort="blended_price_3_to_1" class="num">Blended $/1M</th>
               <th data-sort="output_tps" class="num">Speed</th>
               <th data-sort="ttfat_s" class="num">TTFAT</th>
+              <th data-sort="e2e_s" class="num">E2E</th>
+              <th data-sort="out_equiv_tokens_k" class="num">Out-Equiv Tok</th>
+              <th data-sort="est_task_gen_s" class="num">Est. Gen*</th>
               <th data-sort="cache_discount_pct" class="num">Cache %</th>
               <th>Action</th>
             </tr>
@@ -384,6 +405,13 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
     const PLASMA_DARK = [[0, "#0d0887"], [0.25, "#7e03a8"], [0.5, "#cc4778"], [0.75, "#f89540"], [1, "#f0f921"]];
     const PLASMA_LIGHT = [[0, "#2e1065"], [0.33, "#9d174d"], [0.66, "#ea580c"], [1, "#ca8a04"]];
     const LOG_TICK_CANDIDATES = [0.001, 0.002, 0.003, 0.005, 0.01, 0.02, 0.05, 0.1, 0.2, 0.3, 0.5, 1, 2, 3, 5, 10, 20, 30, 50, 100, 200, 300, 500, 1000, 2000];
+    const TIME_LOG_TICK_CANDIDATES = [0.05, 0.1, 0.2, 0.5, 1, 2, 5, 10, 20, 30, 60, 120, 300, 600, 1200, 1800, 3600, 7200, 14400, 28800, 57600];
+    const WAIT_METRICS = {{
+      e2e_s: {{ label: "E2E Response Time (s)", short: "E2E (s)", title: "E2E Response Time", note: "Measured single-response wall time: median end-to-end response time (s) from Artificial Analysis." }},
+      est_task_gen_s: {{ label: "Est. Task Gen Time* (s)", short: "Est. Task Gen*", title: "Est. Task Gen Time*", note: "Token-volume proxy: (cost_per_task / price_1m_output) ÷ output_tps. Output-equivalent upper bound (mixes input/cache cost; excludes $0 models)." }},
+      ttfat_s: {{ label: "Mean Time to First Answer Token (s)", short: "TTFAT (s)", title: "Wait Time (TTFAT)", note: "Free-tier proxy for task wall time: Time to First Answer Token (TTFAT) vs. Intelligence." }},
+      est_500_tok_s: {{ label: "Est. 500-Token Response Time (s)", short: "Est. 500-tok (s)", title: "Est. 500-Token Time", note: "Client-side 500-token estimate per AA convention: TTFAT + 500 / output_tps (requires both TTFAT and output_tps)." }},
+    }};
 
     function themeTokens(theme) {{
       if (theme === "light") {{
@@ -455,6 +483,23 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
       }}];
     }}
 
+    function formatDuration(sec) {{
+      if (sec === null || sec === undefined) return "n/a";
+      const n = Number(sec);
+      if (!Number.isFinite(n)) return "n/a";
+      if (n < 120) return `${{n.toFixed(Math.abs(n) < 1 ? 2 : 1)}}s`;
+      if (n < 7200) return `${{(n / 60).toFixed(1)}}m`;
+      return `${{(n / 3600).toFixed(1)}}h`;
+    }}
+
+    function formatTokensK(k) {{
+      if (k === null || k === undefined) return "n/a";
+      const n = Number(k);
+      if (!Number.isFinite(n)) return "n/a";
+      if (n >= 1000) return `${{(n / 1000).toFixed(2)}}M`;
+      return `${{Math.round(n)}}k`;
+    }}
+
     function formatInspectorData(d, isPinned = false) {{
       if (!d) return "";
       const parts = [
@@ -464,8 +509,13 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
         `Cost/Task: $${{fmt(d.cost_per_task)}}`,
         `Blended 3:1: $${{fmt(d.blended_price_3_to_1)}}/1M`,
         `Speed: ${{fmt(d.output_tps, " tok/s")}}`,
+        `E2E: ${{formatDuration(d.e2e_s)}}`,
         `TTFAT: ${{fmt(d.ttfat_s, "s")}} (TTFT ${{fmt(d.ttft_s, "s")}})`,
+        `Out-Equiv Tok: ${{formatTokensK(d.out_equiv_tokens_k)}}`,
       ];
+      if (d.est_task_gen_s !== null && d.est_task_gen_s !== undefined) {{
+        parts.push(`Est. Gen*: ${{formatDuration(d.est_task_gen_s)}}`);
+      }}
       return parts.join(" · ") + (isPinned ? "<br><i>Pinned · Esc to unpin</i>" : "<br><i>Click to pin actions (Click to hide / filter)</i>");
     }}
 
@@ -559,11 +609,13 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
       if (!Number.isFinite(minX) || !Number.isFinite(maxX) || minX <= 0 || maxX <= 0) {{
         return {{ tickvals: [], ticktext: [] }};
       }}
+      const useTimeTicks = !isCost && maxX > 500;
+      const candidates = useTimeTicks ? TIME_LOG_TICK_CANDIDATES : LOG_TICK_CANDIDATES;
       const lo = minX * 0.85;
       const hi = maxX * 1.15;
       const tickvals = [];
       let lastLog = -Infinity;
-      for (const v of LOG_TICK_CANDIDATES) {{
+      for (const v of candidates) {{
         if (v < lo || v > hi) continue;
         const lv = Math.log10(v);
         if (lv - lastLog >= 0.26) {{
@@ -580,12 +632,18 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
         }}
       }}
       if (tickvals.length === 0) {{
-        const nearest = LOG_TICK_CANDIDATES.reduce((best, v) =>
+        const nearest = candidates.reduce((best, v) =>
           Math.abs(Math.log10(v) - Math.log10(minX)) < Math.abs(Math.log10(best) - Math.log10(minX)) ? v : best
         );
         tickvals.push(nearest);
       }}
-      const ticktext = tickvals.map(v => (isCost ? `$${{v}}` : `${{v}}s`));
+      const ticktext = tickvals.map(v => {{
+        if (isCost) return `$${{v}}`;
+        if (useTimeTicks && v >= 600) {{
+          return v >= 3600 ? `${{v / 3600}}h` : `${{v / 60}}m`;
+        }}
+        return `${{v}}s`;
+      }});
       return {{ tickvals, ticktext }};
     }}
 
@@ -1045,7 +1103,8 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
     }}
 
     function hoverText(r) {{
-      return `<b>${{escHtml(r.name)}}</b> (${{escHtml(r.creator)}})<br>Released: ${{escHtml(r.release_date || "n/a")}}<br>Intelligence: ${{fmt(r.intelligence_index)}}<br>Cost/Task: $${{fmt(r.cost_per_task)}}<br>Blended 3:1: $${{fmt(r.blended_price_3_to_1)}}/1M<br>Speed: ${{fmt(r.output_tps, " tok/s")}}<br>TTFAT: ${{fmt(r.ttfat_s, "s")}} (TTFT ${{fmt(r.ttft_s, "s")}})`;
+      const genPart = (r.est_task_gen_s !== null && r.est_task_gen_s !== undefined) ? `<br>Est. Gen*: ${{formatDuration(r.est_task_gen_s)}}` : "";
+      return `<b>${{escHtml(r.name)}}</b> (${{escHtml(r.creator)}})<br>Released: ${{escHtml(r.release_date || "n/a")}}<br>Intelligence: ${{fmt(r.intelligence_index)}}<br>Cost/Task: $${{fmt(r.cost_per_task)}}<br>Blended 3:1: $${{fmt(r.blended_price_3_to_1)}}/1M<br>Speed: ${{fmt(r.output_tps, " tok/s")}}<br>E2E: ${{formatDuration(r.e2e_s)}}<br>TTFAT: ${{fmt(r.ttfat_s, "s")}} (TTFT ${{fmt(r.ttft_s, "s")}})<br>Out-Equiv Tok: ${{formatTokensK(r.out_equiv_tokens_k)}}${{genPart}}`;
     }}
 
     function preprocessRows(rows) {{
@@ -1056,10 +1115,21 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
         r._nameLc = String(r.name || "").toLowerCase();
         r._creatorLc = String(r.creator || "").toLowerCase();
         r._shortLabel = shortLabel(r.name);
-        r._hoverText = hoverText(r);
+        r.e2e_s = r.e2e_s ?? null;
+        if (r.out_equiv_tokens_k === undefined) {{
+          r.out_equiv_tokens_k = (r.cost_per_task !== null && r.cost_per_task !== undefined && r.cost_per_task > 0 && r.price_1m_output !== null && r.price_1m_output !== undefined && r.price_1m_output > 0)
+            ? Number(((r.cost_per_task / r.price_1m_output) * 1000).toFixed(2))
+            : null;
+        }}
+        if (r.est_task_gen_s === undefined) {{
+          r.est_task_gen_s = (r.out_equiv_tokens_k !== null && r.output_tps !== null && r.output_tps !== undefined && r.output_tps > 0)
+            ? Number(((r.out_equiv_tokens_k * 1000) / r.output_tps).toFixed(2))
+            : null;
+        }}
         r.est_500_tok_s = (r.ttfat_s !== null && r.ttfat_s !== undefined && r.output_tps !== null && r.output_tps > 0)
           ? (r.ttfat_s + 500 / r.output_tps)
           : null;
+        r._hoverText = hoverText(r);
       }}
       return rows;
     }}
@@ -1109,7 +1179,7 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
       if (st.search && String(st.search).trim()) add("search", String(st.search).trim());
       if (st.scale && st.scale !== "log") add("scale", st.scale);
       if (st.zero === false) add("zero", "0");
-      if (st.wait && st.wait !== "ttfat_s") add("wait", st.wait);
+      if (st.wait && st.wait !== "e2e_s") add("wait", st.wait);
       if (st.color && st.color !== "speed") add("color", st.color);
       if (st.labels && st.labels !== "auto") add("labels", st.labels);
       if (st.lines === true) add("lines", "1");
@@ -1570,6 +1640,9 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
           output_tps: r.output_tps,
           ttfat_s: r.ttfat_s,
           ttft_s: r.ttft_s,
+          e2e_s: r.e2e_s,
+          out_equiv_tokens_k: r.out_equiv_tokens_k,
+          est_task_gen_s: r.est_task_gen_s,
         }};
       }};
       const makePointMeta = r => {{
@@ -1683,6 +1756,94 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
           }});
           scatterTraces.push({{ traceIdx, baseOpacity: baseOp, points: items.map(makePointMeta) }});
         }}
+      }} else if (colorMode === "time") {{
+        const waitMetric = opts.waitMetric || "e2e_s";
+        const isLogCostColor = !isCostChart;
+        const cKey = isLogCostColor ? "cost_per_task" : waitMetric;
+        const cTitle = isLogCostColor ? "Cost/Task ($)" : ((WAIT_METRICS[waitMetric] && WAIT_METRICS[waitMetric].short) || waitMetric);
+        const coloredRows = mainRows.filter(r => r[cKey] !== null && r[cKey] !== undefined && r[cKey] > 0);
+        const missingColorRows = mainRows.filter(r => r[cKey] === null || r[cKey] === undefined || r[cKey] <= 0);
+        const logVals = coloredRows.map(r => Math.log10(r[cKey]));
+        const logBounds = computeSpeedBounds(logVals);
+        const cMinLog = logBounds ? logBounds.cmin : (logVals.length ? Math.min(...logVals) : 0);
+        const cMaxLog = logBounds ? logBounds.cmax : (logVals.length ? Math.max(...logVals) : 1);
+        const cbTicks = (coloredRows.length > 0 && cMaxLog >= cMinLog)
+          ? buildLogTicks(10 ** cMinLog, 10 ** cMaxLog, isLogCostColor)
+          : {{ tickvals: [], ticktext: [] }};
+        const cOp = pointOpacity(coloredRows);
+        const cIdx = traces.length;
+        traces.push({{
+          type: "scatter",
+          mode: "markers",
+          name: "Models",
+          legendrank: 10,
+          x: coloredRows.map(r => r[xKey]),
+          y: coloredRows.map(r => r.intelligence_index),
+          customdata: coloredRows.map(makeCustomData),
+          text: coloredRows.map(r => r._hoverText ?? hoverText(r)),
+          hoverinfo: "none",
+          marker: {{
+            size: 10,
+            opacity: cOp,
+            color: logVals,
+            colorscale: tokens.plasma,
+            reversescale: true,
+            ...(logBounds ? {{ cauto: false, cmin: logBounds.cmin, cmax: logBounds.cmax }} : {{}}),
+            showscale: coloredRows.length > 0,
+            colorbar: {{
+              title: cTitle,
+              thickness: 13,
+              outlinewidth: 0,
+              ...(cbTicks.tickvals.length > 0 ? {{ tickvals: cbTicks.tickvals.map(Math.log10), ticktext: cbTicks.ticktext }} : {{}}),
+            }},
+            line: {{ width: 1, color: tokens.markerStroke }},
+          }},
+        }});
+        scatterTraces.push({{ traceIdx: cIdx, baseOpacity: cOp, points: coloredRows.map(makePointMeta) }});
+        if (missingColorRows.length > 0) {{
+          const msOp = pointOpacity(missingColorRows);
+          const msIdx = traces.length;
+          traces.push({{
+            type: "scatter",
+            mode: "markers",
+            name: isLogCostColor ? "No cost data" : "No time data",
+            x: missingColorRows.map(r => r[xKey]),
+            y: missingColorRows.map(r => r.intelligence_index),
+            customdata: missingColorRows.map(makeCustomData),
+            text: missingColorRows.map(r => r._hoverText ?? hoverText(r)),
+            hoverinfo: "none",
+            marker: {{
+              size: 10,
+              symbol: "circle-open",
+              color: tokens.noSpeed,
+              opacity: msOp,
+              line: {{ width: 1.5, color: tokens.noSpeed }},
+            }},
+          }});
+          scatterTraces.push({{ traceIdx: msIdx, baseOpacity: msOp, points: missingColorRows.map(makePointMeta) }});
+        }}
+        if (zeroRows.length > 0) {{
+          const zOp = pointOpacity(zeroRows);
+          const zIdx = traces.length;
+          traces.push({{
+            type: "scatter",
+            mode: "markers",
+            name: scale === "log" ? "$0 Models (log floor)" : "$0 Models",
+            x: zeroRows.map(plotX),
+            y: zeroRows.map(r => r.intelligence_index),
+            customdata: zeroRows.map(makeCustomData),
+            text: zeroRows.map(r => r._hoverText ?? hoverText(r)),
+            hoverinfo: "none",
+            marker: {{
+              size: 11,
+              symbol: "diamond",
+              color: tokens.zeroMarker,
+              opacity: zOp,
+              line: {{ width: 1, color: tokens.zeroStroke }},
+            }},
+          }});
+          scatterTraces.push({{ traceIdx: zIdx, baseOpacity: zOp, points: zeroRows.map(makePointMeta) }});
+        }}
       }} else {{
         const speedOp = pointOpacity(speedRows);
         const speedBounds = computeSpeedBounds(speedRows.map(r => r.output_tps));
@@ -1789,7 +1950,7 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
       const gdEl = typeof document !== "undefined" && typeof document.getElementById === "function" ? document.getElementById(divId) : null;
       const containerW = (gdEl && gdEl.clientWidth > 200) ? gdEl.clientWidth : 1120;
       const containerH = (gdEl && gdEl.clientHeight > 200) ? gdEl.clientHeight : 540;
-      const estPlotW = Math.max(360, containerW - 64 - (colorMode === "speed" ? 105 : 28));
+      const estPlotW = Math.max(360, containerW - 64 - (colorMode !== "creator" ? 105 : 28));
       const estPlotH = Math.max(240, containerH - marginT - 56);
 
       const placedLabelFamilies = [];
@@ -2139,7 +2300,8 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
       const headers = [
         "Model", "Creator", "Release Date", "Intelligence Index",
         "Cost/Task (USD)", "Blended 3:1 ($/1M)", "Speed (tok/s)",
-        "TTFAT (s)", "TTFT (s)", "Cache Discount (%)"
+        "TTFAT (s)", "TTFT (s)", "Cache Discount (%)",
+        "E2E (s)", "Out-Equiv Tok/Task (k)", "Est. Task Gen* (s)"
       ];
       const lines = [headers.map(csvEscape).join(",")];
       for (const r of (rows || [])) {{
@@ -2147,6 +2309,7 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
           r.name, r.creator, r.release_date, r.intelligence_index,
           r.cost_per_task, r.blended_price_3_to_1, r.output_tps,
           r.ttfat_s, r.ttft_s, r.cache_discount_pct,
+          r.e2e_s, r.out_equiv_tokens_k, r.est_task_gen_s,
         ].map(csvEscape).join(","));
       }}
       return lines.join("\\r\\n");
@@ -2408,6 +2571,9 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
             {{ val: r.blended_price_3_to_1 === null || r.blended_price_3_to_1 === undefined ? "n/a" : `$${{fmt(r.blended_price_3_to_1)}}`, num: true }},
             {{ val: fmt(r.output_tps, " tok/s"), num: true }},
             {{ val: fmt(r.ttfat_s, "s"), num: true }},
+            {{ val: formatDuration(r.e2e_s), num: true }},
+            {{ val: formatTokensK(r.out_equiv_tokens_k), num: true }},
+            {{ val: formatDuration(r.est_task_gen_s), num: true }},
             {{ val: r.cache_discount_pct === null || r.cache_discount_pct === undefined ? "n/a" : `${{Number(r.cache_discount_pct).toFixed(1)}}%`, num: true }},
           ];
           for (const c of cells) {{
@@ -2603,7 +2769,7 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
         const showFamilyLines = document.getElementById("show-family-lines").checked;
         const paretoEl = document.getElementById("pareto-only");
         const paretoOnly = Boolean(paretoEl && paretoEl.type === "checkbox" && paretoEl.checked);
-        const tradeOpts = {{ search, labelMode, colorMode, tokens, onModelClick, showFamilyLines, paretoOnly }};
+        const tradeOpts = {{ search, labelMode, colorMode, waitMetric, tokens, onModelClick, showFamilyLines, paretoOnly }};
         if (typeof history !== "undefined" && typeof history.replaceState === "function" && typeof location !== "undefined") {{
           const nextHash = serializeFilterState({{
             creator, minDate, minII, search, scale, zero: includeZero, wait: waitMetric,
@@ -2614,21 +2780,16 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
             history.replaceState(null, "", nextHash || `${{location.pathname}}${{location.search}}`);
           }}
         }}
-        const colorSuffix = colorMode === "creator" ? "Creator" : "Output Speed";
-        if (scope === "all" || scope === "cost" || scope === "tradeoff" || scope === "search") {{
+        const waitMeta = WAIT_METRICS[waitMetric] || WAIT_METRICS.e2e_s;
+        const colorSuffix = colorMode === "creator" ? "Creator" : (colorMode === "time" ? waitMeta.short : "Output Speed");
+        const waitColorSuffix = colorMode === "time" ? "Cost/Task" : colorSuffix;
+        if (scope === "all" || scope === "cost" || scope === "tradeoff" || scope === "search" || (scope === "wait" && colorMode === "time")) {{
           renderTradeoff("chart-cost", "note-cost", filtered, "cost_per_task", "Cost per Task (USD)", `Intelligence Index vs. Cost per Task vs. ${{colorSuffix}}`, scale, includeZero, true, tradeOpts);
           renderTradeoff("chart-blended", "note-blended", filtered, "blended_price_3_to_1", "Blended 3:1 Price ($ / 1M tokens)", `Intelligence Index vs. Blended 3:1 Price vs. ${{colorSuffix}}`, scale, includeZero, true, tradeOpts);
         }}
         if (scope === "all" || scope === "wait" || scope === "tradeoff" || scope === "search") {{
-          const isEst500 = waitMetric === "est_500_tok_s";
-          const waitXLabel = isEst500 ? "Est. 500-Token Response Time (s)" : "Mean Time to First Answer Token (s)";
-          const waitTitle = isEst500
-            ? `Intelligence Index vs. Est. 500-Token Time vs. ${{colorSuffix}}`
-            : `Intelligence Index vs. Wait Time (TTFAT) vs. ${{colorSuffix}}`;
-          const waitNote = isEst500
-            ? "Client-side 500-token estimate per AA convention: TTFAT + 500 / output_tps (requires both TTFAT and output_tps)."
-            : "Free-tier proxy for task wall time: Time to First Answer Token (TTFAT) vs. Intelligence vs. Output Speed.";
-          renderTradeoff("chart-wait", "note-wait", filtered, waitMetric, waitXLabel, waitTitle, scale, includeZero, false, {{ ...tradeOpts, customNote: waitNote }});
+          const waitTitle = `Intelligence Index vs. ${{waitMeta.title}} vs. ${{waitColorSuffix}}`;
+          renderTradeoff("chart-wait", "note-wait", filtered, waitMetric, waitMeta.label, waitTitle, scale, includeZero, false, {{ ...tradeOpts, customNote: waitMeta.note }});
         }}
         if (scope === "all" || scope === "search") {{
           renderTimeline(filtered, tokens, onModelClick, {{ search }});
@@ -2757,7 +2918,7 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
         document.getElementById("color-mode").value = "speed";
         document.getElementById("label-mode").value = "auto";
         document.getElementById("search-filter").value = "";
-        document.getElementById("wait-metric").value = "ttfat_s";
+        document.getElementById("wait-metric").value = "e2e_s";
         document.getElementById("min-ii-filter").value = "0";
         document.getElementById("theme-toggle").value = "dark";
         saveTheme("dark");
@@ -2806,8 +2967,8 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
         if (hs.search) document.getElementById("search-filter").value = hs.search;
         if (hs.scale === "log" || hs.scale === "linear") document.getElementById("scale-filter").value = hs.scale;
         if (typeof hs.zero === "boolean") document.getElementById("zero-filter").checked = hs.zero;
-        if (hs.wait === "ttfat_s" || hs.wait === "est_500_tok_s") document.getElementById("wait-metric").value = hs.wait;
-        if (hs.color === "speed" || hs.color === "creator") document.getElementById("color-mode").value = hs.color;
+        if (hs.wait === "e2e_s" || hs.wait === "est_task_gen_s" || hs.wait === "ttfat_s" || hs.wait === "est_500_tok_s") document.getElementById("wait-metric").value = hs.wait;
+        if (hs.color === "speed" || hs.color === "time" || hs.color === "creator") document.getElementById("color-mode").value = hs.color;
         if (hs.labels === "auto" || hs.labels === "pareto" || hs.labels === "off") document.getElementById("label-mode").value = hs.labels;
         if (typeof hs.lines === "boolean") document.getElementById("show-family-lines").checked = hs.lines;
         const pInitEl = document.getElementById("pareto-only");
