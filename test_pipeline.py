@@ -3046,17 +3046,19 @@ console.log(JSON.stringify({{ f2, f3 }}));
         m3 = self._make_model("c", "Model C", 62.0, 4.0, ttfat=8.0, tps=90.0, e2e=40.0)
         res = self._run_chart_js([m1, m2, m3], wait_metric="e2e_s", color_mode="speed")
         ct = res["plots"]["chart-cost-time"]
-        self.assertIn("Cost per Task vs. E2E Response Time vs. Intelligence Index", ct["layout"]["title"]["text"])
+        self.assertIn("Intelligence Index vs. Cost per Task vs. E2E Response Time", ct["layout"]["title"]["text"])
         self.assertEqual(ct["layout"]["xaxis"]["type"], "log")
-        self.assertEqual(ct["layout"]["yaxis"]["type"], "log")
+        self.assertEqual(ct["layout"]["yaxis"]["title"], "Intelligence Index")
+        self.assertNotIn("type", ct["layout"]["yaxis"])
         models_tr = [t for t in ct["traces"] if t.get("name") == "Models"][0]
         self.assertEqual(models_tr["x"], [0.5, 1.0, 4.0])
-        self.assertEqual(models_tr["y"], [5.0, 10.0, 40.0])
-        self.assertEqual(models_tr["marker"]["color"], [40.0, 35.0, 62.0])
-        self.assertEqual(models_tr["marker"]["colorbar"]["title"], "Intelligence Index")
-        frontier_tr = [t for t in ct["traces"] if t.get("name") == "Cost × Time Frontier"][0]
-        self.assertEqual(frontier_tr["x"], [0.5])
-        self.assertEqual(frontier_tr["y"], [5.0])
+        self.assertEqual(models_tr["y"], [40.0, 35.0, 62.0])
+        self.assertEqual([round(v, 4) for v in models_tr["marker"]["color"]], [round(math.log10(v), 4) for v in (5.0, 10.0, 40.0)])
+        self.assertTrue(models_tr["marker"]["reversescale"])
+        self.assertEqual(models_tr["marker"]["colorbar"]["title"], "E2E (s)")
+        frontier_tr = [t for t in ct["traces"] if t.get("name") == "Pareto Frontier"][0]
+        self.assertEqual(frontier_tr["x"], [0.5, 4.0])
+        self.assertEqual(frontier_tr["y"], [40.0, 62.0])
 
         # Creator color mode
         res_creator = self._run_chart_js([m1, m2, m3], wait_metric="e2e_s", color_mode="creator")
@@ -3078,7 +3080,7 @@ console.log(JSON.stringify({{ f2, f3 }}));
         ct_traces = res_e2e["plots"]["chart-cost-time"]["traces"]
         zero_tr = [t for t in ct_traces if "$0 Models" in t.get("name", "")]
         self.assertEqual(len(zero_tr), 1)
-        self.assertEqual(zero_tr[0]["y"], [3.0])
+        self.assertEqual(zero_tr[0]["y"], [20])
 
         res_gen = self._run_chart_js(models, wait_metric="est_task_gen_s", include_zero=True)
         ct_gen_traces = res_gen["plots"]["chart-cost-time"]["traces"]
@@ -3100,8 +3102,9 @@ console.log(JSON.stringify({{ f2, f3 }}));
         for a in anns:
             self.assertTrue(math.isfinite(a["x"]))
             self.assertTrue(math.isfinite(a["y"]))
-            # On log Y, e2e >= 6.0 -> log10(y) < 2.0 (never raw 6..60)
-            self.assertLess(a["y"], 2.5)
+            # Linear II Y-axis: labels sit near II values (40..61)
+            self.assertGreaterEqual(a["y"], 35.0)
+            self.assertLessEqual(a["y"], 65.0)
 
         with tempfile.TemporaryDirectory() as tmp:
             out = Path(tmp) / "charts.html"

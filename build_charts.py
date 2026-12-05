@@ -236,7 +236,7 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
   </header>
   <nav class="jump-nav" aria-label="Chart sections">
     <a href="#card-cost">Cost/Task</a>
-    <a href="#card-cost-time">Cost vs. Time</a>
+    <a href="#card-cost-time">II × Cost × Time</a>
     <a href="#card-wait">Wait Time</a>
     <a href="#card-blended">Blended Price</a>
     <a href="#card-capabilities">Capabilities</a>
@@ -2091,7 +2091,7 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
       attachFamilyHover(divId, hoverState, opts.onModelClick);
     }}
 
-    function renderCostTimeChart(divId, noteId, rows, yKey, scale, includeZero, opts = {{}}) {{
+    function renderCostTimeChart(divId, noteId, rows, timeKey, scale, includeZero, opts = {{}}) {{
       const search = (opts.search || "").trim().toLowerCase();
       const labelMode = opts.labelMode || "auto";
       const colorMode = opts.colorMode || "speed";
@@ -2101,15 +2101,15 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
 
       const withMetrics = rows.filter(r =>
         r.cost_per_task !== null && r.cost_per_task !== undefined && r.cost_per_task >= 0 &&
-        r[yKey] !== null && r[yKey] !== undefined && (scale === "log" ? r[yKey] > 0 : r[yKey] >= 0) &&
+        r[timeKey] !== null && r[timeKey] !== undefined && r[timeKey] > 0 &&
         r.intelligence_index !== null && r.intelligence_index !== undefined
       );
       const posRows = withMetrics.filter(r => r.cost_per_task > 0);
       const zeroRows = includeZero ? withMetrics.filter(r => r.cost_per_task === 0) : [];
       const candidateRows = includeZero ? withMetrics : posRows;
 
-      const frontier2D = paretoFrontierMinMin(candidateRows, "cost_per_task", yKey);
-      const frontier3D = paretoFrontier3D(candidateRows, "cost_per_task", yKey, "intelligence_index");
+      const frontier2D = paretoFrontier(candidateRows, "cost_per_task", "intelligence_index");
+      const frontier3D = paretoFrontier3D(candidateRows, "cost_per_task", timeKey, "intelligence_index");
       const frontier3DIdSet = new Set(frontier3D.map(r => r.id));
       const pointOpacity = list => paretoOnly
         ? list.map(r => (frontier3DIdSet.has(r.id) && matches(r)) ? 1.0 : 0.10)
@@ -2117,25 +2117,24 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
 
       const logFloor = posRows.length > 0 ? Math.min(...posRows.map(r => r.cost_per_task)) * 0.35 : 0.0001;
       const plotX = r => (scale === "log" && r.cost_per_task === 0) ? logFloor : r.cost_per_task;
-      const plotY = r => r[yKey];
 
       const plottedXs = candidateRows.map(plotX).filter(v => v !== null && v !== undefined && (scale !== "log" || v > 0));
-      const plottedYs = candidateRows.map(plotY).filter(v => v !== null && v !== undefined && (scale !== "log" || v > 0));
+      const plottedYs = candidateRows.map(r => r.intelligence_index);
       const xMinPlot = plottedXs.length ? Math.min(...plottedXs) : 0.01;
       const xMaxPlot = plottedXs.length ? Math.max(...plottedXs) : 1;
-      const yMinPlot = plottedYs.length ? Math.min(...plottedYs) : 0.1;
+      const yMinPlot = plottedYs.length ? Math.min(...plottedYs) : 0;
       const yMaxPlot = plottedYs.length ? Math.max(...plottedYs) : 100;
       const bounds = {{ xMin: xMinPlot, xMax: xMaxPlot, yMin: yMinPlot, yMax: yMaxPlot, plotX }};
 
-      const waitMeta = WAIT_METRICS[yKey] || WAIT_METRICS.e2e_s;
+      const waitMeta = WAIT_METRICS[timeKey] || WAIT_METRICS.e2e_s;
       if (noteId) {{
         const noteEl = document.getElementById(noteId);
         if (noteEl) {{
           const countDesc = (zeroRows.length > 0 && scale === "log")
             ? `${{posRows.length}} paid + ${{zeroRows.length}} $0 models (plotted at left-edge log floor)`
             : `${{candidateRows.length}} models plotted`;
-          const caveat = yKey === "est_task_gen_s" ? " · Output-equiv upper bound; excludes $0 models." : "";
-          noteEl.textContent = `${{countDesc}}; ${{frontier2D.length}} on Cost×Time frontier (${{frontier3D.length}} on 3D II×Cost×Time Pareto).${{caveat}}`;
+          const caveat = timeKey === "est_task_gen_s" ? " · Output-equiv upper bound; excludes $0 models." : "";
+          noteEl.textContent = `${{countDesc}}; ${{frontier2D.length}} on II×Cost frontier (${{frontier3D.length}} on 3D II×Cost×Time Pareto).${{caveat}}`;
         }}
       }}
 
@@ -2166,7 +2165,7 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
         const pv = r._pv || parseEffortVariant(r.name);
         return {{
           x: plotX(r),
-          y: plotY(r),
+          y: r.intelligence_index,
           familyKey: r._familyKey || JSON.stringify([r.creator, pv.family]),
           isReasoning: pv.isReasoning,
           rank: pv.rank,
@@ -2179,10 +2178,10 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
       traces.push({{
         type: "scatter",
         mode: isParetoLabeled ? "lines+text" : "lines",
-        name: "Cost × Time Frontier",
+        name: "Pareto Frontier",
         legendrank: 100,
         x: frontier2D.map(plotX),
-        y: frontier2D.map(plotY),
+        y: frontier2D.map(r => r.intelligence_index),
         text: isParetoLabeled ? frontier2D.map(r => shortLabel(r.name)) : undefined,
         textposition: isParetoLabeled ? frontier2D.map((r, i) => edgeTextPos(normCoord(plotX(r), xMinPlot, xMaxPlot, scale === "log"), i)) : undefined,
         textfont: isParetoLabeled ? {{ size: 10, color: tokens.paretoLabel }} : undefined,
@@ -2220,7 +2219,7 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
             if (idx > 0) {{ xs.push(null); ys.push(null); }}
             for (const it of seg.items) {{
               xs.push(plotX(it.row));
-              ys.push(plotY(it.row));
+              ys.push(it.row.intelligence_index);
             }}
           }});
           traces.push({{
@@ -2259,7 +2258,7 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
             legendgroup: grp,
             legendrank: grp === "Other" ? 30 : 20,
             x: items.map(plotX),
-            y: items.map(plotY),
+            y: items.map(r => r.intelligence_index),
             customdata: items.map(makeCustomData),
             text: items.map(r => r._hoverText ?? hoverText(r)),
             hoverinfo: "none",
@@ -2273,6 +2272,13 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
           scatterTraces.push({{ traceIdx, baseOpacity: baseOp, points: items.map(makePointMeta) }});
         }}
       }} else {{
+        const logVals = posRows.map(r => Math.log10(r[timeKey]));
+        const logBounds = computeSpeedBounds(logVals);
+        const cMinLog = logBounds ? logBounds.cmin : (logVals.length ? Math.min(...logVals) : 0);
+        const cMaxLog = logBounds ? logBounds.cmax : (logVals.length ? Math.max(...logVals) : 1);
+        const cbTicks = (posRows.length > 0 && cMaxLog >= cMinLog)
+          ? buildLogTicks(10 ** cMinLog, 10 ** cMaxLog, false)
+          : {{ tickvals: [], ticktext: [] }};
         const paidOp = pointOpacity(posRows);
         const paidIdx = traces.length;
         traces.push({{
@@ -2281,17 +2287,24 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
           name: "Models",
           legendrank: 10,
           x: posRows.map(r => r.cost_per_task),
-          y: posRows.map(plotY),
+          y: posRows.map(r => r.intelligence_index),
           customdata: posRows.map(makeCustomData),
           text: posRows.map(r => r._hoverText ?? hoverText(r)),
           hoverinfo: "none",
           marker: {{
             size: 10,
             opacity: paidOp,
-            color: posRows.map(r => r.intelligence_index),
+            color: logVals,
             colorscale: tokens.plasma,
+            reversescale: true,
+            ...(logBounds ? {{ cauto: false, cmin: logBounds.cmin, cmax: logBounds.cmax }} : {{}}),
             showscale: posRows.length > 0,
-            colorbar: {{ title: "Intelligence Index", thickness: 13, outlinewidth: 0 }},
+            colorbar: {{
+              title: waitMeta.short,
+              thickness: 13,
+              outlinewidth: 0,
+              ...(cbTicks.tickvals.length > 0 ? {{ tickvals: cbTicks.tickvals.map(Math.log10), ticktext: cbTicks.ticktext }} : {{}}),
+            }},
             line: {{ width: 1, color: tokens.markerStroke }},
           }},
         }});
@@ -2304,7 +2317,7 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
             mode: "markers",
             name: scale === "log" ? "$0 Models (log floor)" : "$0 Models",
             x: zeroRows.map(plotX),
-            y: zeroRows.map(plotY),
+            y: zeroRows.map(r => r.intelligence_index),
             customdata: zeroRows.map(makeCustomData),
             text: zeroRows.map(r => r._hoverText ?? hoverText(r)),
             hoverinfo: "none",
@@ -2341,17 +2354,9 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
         xaxisCfg.range = span > 0 ? [xMinPlot - 0.05 * span, xMaxPlot * 1.15] : [xMinPlot - 0.1, xMaxPlot * 1.15 + 0.1];
       }}
 
-      const yaxisCfg = {{ title: waitMeta.label, type: scale, gridcolor: tokens.grid }};
-      if (scale === "log" && plottedYs.length > 0) {{
-        const yTicks = buildLogTicks(yMinPlot, yMaxPlot, false);
-        if (yTicks.tickvals.length > 0) {{
-          yaxisCfg.tickmode = "array";
-          yaxisCfg.tickvals = yTicks.tickvals;
-          yaxisCfg.ticktext = yTicks.ticktext;
-        }}
-        yaxisCfg.range = [Math.log10(yMinPlot) - 0.08, Math.log10(yMaxPlot) + 0.14];
-      }} else if (scale === "linear" && plottedYs.length > 0) {{
-        const ySpan = Math.max(0.1, yMaxPlot - yMinPlot);
+      const yaxisCfg = {{ title: "Intelligence Index", gridcolor: tokens.grid }};
+      if (plottedYs.length > 0) {{
+        const ySpan = Math.max(1, yMaxPlot - yMinPlot);
         yaxisCfg.range = [yMinPlot - 0.06 * ySpan, yMaxPlot + 0.08 * ySpan];
       }}
       if (xaxisCfg.range) bounds.xRange = xaxisCfg.range;
@@ -2371,11 +2376,10 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
       const annotations = [];
       if (labelMode === "auto") {{
         const familyGroups = buildFamilyLabelCandidates(candidateRows, frontier3DIdSet, search, matches, plotX);
-        const placed = placeFamilyLabels(familyGroups, "cost_per_task", yKey, scale, bounds, candidateRows, {{
+        const placed = placeFamilyLabels(familyGroups, "cost_per_task", "intelligence_index", scale, bounds, candidateRows, {{
           plotW: estPlotW,
           plotH: estPlotH,
           maxLabels: familyGroups.length > 35 ? 28 : 30,
-          yLog: scale === "log",
         }});
         for (const p of placed) {{
           const grp = topCreators.includes(p.creator) ? p.creator : "Other";
@@ -2387,7 +2391,7 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
             xref: "x",
             yref: "y",
             x: scale === "log" ? Math.log10(p.anchorX) : p.anchorX,
-            y: scale === "log" ? Math.log10(p.anchorY) : p.anchorY,
+            y: p.anchorY,
             axref: "pixel",
             ayref: "pixel",
             ax: Math.round(p.ax),
@@ -2412,16 +2416,16 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
         }}
       }}
 
-      const images = candidateRows.length >= 4 ? buildSweetSpotImages(tokens, "bottom-left") : [];
+      const images = candidateRows.length >= 4 ? buildSweetSpotImages(tokens, "top-left") : [];
       if (candidateRows.length >= 4) {{
         annotations.push({{
           xref: "paper",
           yref: "paper",
           x: 0.012,
-          y: 0.025,
+          y: 0.975,
           xanchor: "left",
-          yanchor: "bottom",
-          text: "Cheap & Fast",
+          yanchor: "top",
+          text: "Sweet Spot",
           showarrow: false,
           font: {{ size: 11, color: tokens.sweetSpotText }},
         }});
@@ -2453,7 +2457,7 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
         marker: {{ size: 13, symbol: "circle-open", color: hoverLineColor, line: {{ width: 2, color: hoverLineColor }} }},
       }});
       const hoverState = {{ hoverLineTraceIdx: traces.length - 1, scatterTraces, hoverLineColor, haloColor: tokens.plotBg, labelFamilies: placedLabelFamilies }};
-      const chartTitle = `Cost per Task vs. ${{waitMeta.title}} vs. ${{colorMode === "creator" ? "Creator" : "Intelligence Index"}}`;
+      const chartTitle = `Intelligence Index vs. Cost per Task vs. ${{colorMode === "creator" ? "Creator" : waitMeta.title}}`;
       plotChart(divId, traces, {{
         ...layoutBase,
         title: titleObj(chartTitle),
