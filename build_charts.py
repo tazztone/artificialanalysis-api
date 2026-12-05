@@ -236,6 +236,7 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
   </header>
   <nav class="jump-nav" aria-label="Chart sections">
     <a href="#card-cost">Cost/Task</a>
+    <a href="#card-cost-time">Cost vs. Time</a>
     <a href="#card-wait">Wait Time</a>
     <a href="#card-blended">Blended Price</a>
     <a href="#card-capabilities">Capabilities</a>
@@ -258,6 +259,8 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
           <option value="20">20+</option>
           <option value="35">35+</option>
           <option value="50">50+</option>
+          <option value="55">55+</option>
+          <option value="60">60+</option>
         </select>
       </label>
       <label>Search:
@@ -336,6 +339,11 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
       <div id="note-cost" class="card-note"></div>
       <div id="inspector-cost" class="hover-inspector">Hover a point for details.</div>
       <div id="chart-cost" class="chart"></div>
+    </section>
+    <section id="card-cost-time" class="card">
+      <div id="note-cost-time" class="card-note"></div>
+      <div id="inspector-cost-time" class="hover-inspector">Hover a point for details.</div>
+      <div id="chart-cost-time" class="chart"></div>
     </section>
     <section id="card-wait" class="card">
       <div id="note-wait" class="card-note">Free-tier proxy for task wall time: Time to First Answer Token (TTFAT) vs. Intelligence vs. Output Speed.</div>
@@ -460,11 +468,13 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
       }};
     }}
 
-    function buildSweetSpotImages(tokens) {{
+    function buildSweetSpotImages(tokens, corner = "top-left") {{
       const rgb = tokens.sweetSpotRgb;
       const a = tokens.sweetSpotAlpha;
+      const isBottomLeft = corner === "bottom-left";
+      const cy = isBottomLeft ? "1" : "0";
       const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="400" height="300" preserveAspectRatio="none">` +
-        `<defs><radialGradient id="g" cx="0" cy="0" r="1" gradientUnits="objectBoundingBox">` +
+        `<defs><radialGradient id="g" cx="0" cy="${{cy}}" r="1" gradientUnits="objectBoundingBox">` +
         `<stop offset="0" stop-color="rgb(${{rgb}})" stop-opacity="${{a}}"/>` +
         `<stop offset="1" stop-color="rgb(${{rgb}})" stop-opacity="0"/></radialGradient></defs>` +
         `<rect width="400" height="300" fill="url(#g)"/></svg>`;
@@ -473,11 +483,11 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
         xref: "paper",
         yref: "paper",
         x: 0,
-        y: 1,
+        y: isBottomLeft ? 0 : 1,
         sizex: 0.72,
         sizey: 0.65,
         xanchor: "left",
-        yanchor: "top",
+        yanchor: isBottomLeft ? "bottom" : "top",
         sizing: "stretch",
         layer: "below",
       }}];
@@ -950,6 +960,7 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
 
     function placeFamilyLabels(familyGroups, xKey, yKey, scale, bounds, allPoints, opts = {{}}) {{
       const isLog = scale === "log";
+      const yLog = Boolean(opts.yLog);
       const getX = bounds.plotX || (r => r[xKey]);
       const plotW = opts.plotW || 1120;
       const plotH = opts.plotH || 400;
@@ -963,9 +974,10 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
       }};
       const toNormY = v => {{
         if (bounds.yRange && bounds.yRange[1] !== bounds.yRange[0]) {{
-          return (v - bounds.yRange[0]) / (bounds.yRange[1] - bounds.yRange[0]);
+          const yv = yLog ? Math.log10(v) : v;
+          return (yv - bounds.yRange[0]) / (bounds.yRange[1] - bounds.yRange[0]);
         }}
-        return normCoord(v, bounds.yMin, bounds.yMax, false);
+        return normCoord(v, bounds.yMin, bounds.yMax, yLog);
       }};
       const pts = [];
       for (const p of (allPoints || [])) {{
@@ -973,6 +985,7 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
         const pyVal = p[yKey];
         if (pxVal === null || pxVal === undefined || pyVal === null || pyVal === undefined) continue;
         if (isLog && pxVal <= 0) continue;
+        if (yLog && pyVal <= 0) continue;
         pts.push({{
           px: toNormX(pxVal) * plotW,
           py: (1 - toNormY(pyVal)) * plotH,
@@ -993,6 +1006,7 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
           const yv = r[yKey];
           if (xv === null || xv === undefined || yv === null || yv === undefined) continue;
           if (isLog && xv <= 0) continue;
+          if (yLog && yv <= 0) continue;
           const nx = toNormX(xv);
           const ny = toNormY(yv);
           const dotPx = nx * plotW;
@@ -1073,6 +1087,33 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
         if (p[yKey] > bestY) {{ out.push(p); bestY = p[yKey]; }}
       }}
       return out;
+    }}
+
+    function paretoFrontierMinMin(points, xKey, yKey) {{
+      const valid = points
+        .filter(p => p[xKey] !== null && p[xKey] !== undefined && p[yKey] !== null && p[yKey] !== undefined && p[xKey] >= 0 && p[yKey] >= 0)
+        .sort((a, b) => (a[xKey] - b[xKey]) || (a[yKey] - b[yKey]));
+      const out = [];
+      let bestY = Infinity;
+      for (const p of valid) {{
+        if (p[yKey] < bestY) {{ out.push(p); bestY = p[yKey]; }}
+      }}
+      return out;
+    }}
+
+    function paretoFrontier3D(points, xKey, yKey, zKey) {{
+      const valid = points.filter(p =>
+        p[xKey] !== null && p[xKey] !== undefined && p[xKey] >= 0 &&
+        p[yKey] !== null && p[yKey] !== undefined && p[yKey] >= 0 &&
+        p[zKey] !== null && p[zKey] !== undefined
+      );
+      return valid.filter(a => !valid.some(b =>
+        b !== a &&
+        b[xKey] <= a[xKey] &&
+        b[yKey] <= a[yKey] &&
+        b[zKey] >= a[zKey] &&
+        (b[xKey] < a[xKey] || b[yKey] < a[yKey] || b[zKey] > a[zKey])
+      ));
     }}
 
     function escHtml(s) {{
@@ -2050,6 +2091,382 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
       attachFamilyHover(divId, hoverState, opts.onModelClick);
     }}
 
+    function renderCostTimeChart(divId, noteId, rows, yKey, scale, includeZero, opts = {{}}) {{
+      const search = (opts.search || "").trim().toLowerCase();
+      const labelMode = opts.labelMode || "auto";
+      const colorMode = opts.colorMode || "speed";
+      const paretoOnly = Boolean(opts.paretoOnly);
+      const tokens = opts.tokens || themeTokens("dark");
+      const matches = r => !search || (r._nameLc ?? r.name.toLowerCase()).includes(search) || (r._creatorLc ?? r.creator.toLowerCase()).includes(search);
+
+      const withMetrics = rows.filter(r =>
+        r.cost_per_task !== null && r.cost_per_task !== undefined && r.cost_per_task >= 0 &&
+        r[yKey] !== null && r[yKey] !== undefined && (scale === "log" ? r[yKey] > 0 : r[yKey] >= 0) &&
+        r.intelligence_index !== null && r.intelligence_index !== undefined
+      );
+      const posRows = withMetrics.filter(r => r.cost_per_task > 0);
+      const zeroRows = includeZero ? withMetrics.filter(r => r.cost_per_task === 0) : [];
+      const candidateRows = includeZero ? withMetrics : posRows;
+
+      const frontier2D = paretoFrontierMinMin(candidateRows, "cost_per_task", yKey);
+      const frontier3D = paretoFrontier3D(candidateRows, "cost_per_task", yKey, "intelligence_index");
+      const frontier3DIdSet = new Set(frontier3D.map(r => r.id));
+      const pointOpacity = list => paretoOnly
+        ? list.map(r => (frontier3DIdSet.has(r.id) && matches(r)) ? 1.0 : 0.10)
+        : (search ? list.map(r => matches(r) ? 0.95 : 0.16) : 0.86);
+
+      const logFloor = posRows.length > 0 ? Math.min(...posRows.map(r => r.cost_per_task)) * 0.35 : 0.0001;
+      const plotX = r => (scale === "log" && r.cost_per_task === 0) ? logFloor : r.cost_per_task;
+      const plotY = r => r[yKey];
+
+      const plottedXs = candidateRows.map(plotX).filter(v => v !== null && v !== undefined && (scale !== "log" || v > 0));
+      const plottedYs = candidateRows.map(plotY).filter(v => v !== null && v !== undefined && (scale !== "log" || v > 0));
+      const xMinPlot = plottedXs.length ? Math.min(...plottedXs) : 0.01;
+      const xMaxPlot = plottedXs.length ? Math.max(...plottedXs) : 1;
+      const yMinPlot = plottedYs.length ? Math.min(...plottedYs) : 0.1;
+      const yMaxPlot = plottedYs.length ? Math.max(...plottedYs) : 100;
+      const bounds = {{ xMin: xMinPlot, xMax: xMaxPlot, yMin: yMinPlot, yMax: yMaxPlot, plotX }};
+
+      const waitMeta = WAIT_METRICS[yKey] || WAIT_METRICS.e2e_s;
+      if (noteId) {{
+        const noteEl = document.getElementById(noteId);
+        if (noteEl) {{
+          const countDesc = (zeroRows.length > 0 && scale === "log")
+            ? `${{posRows.length}} paid + ${{zeroRows.length}} $0 models (plotted at left-edge log floor)`
+            : `${{candidateRows.length}} models plotted`;
+          const caveat = yKey === "est_task_gen_s" ? " · Output-equiv upper bound; excludes $0 models." : "";
+          noteEl.textContent = `${{countDesc}}; ${{frontier2D.length}} on Cost×Time frontier (${{frontier3D.length}} on 3D II×Cost×Time Pareto).${{caveat}}`;
+        }}
+      }}
+
+      const traces = [];
+      const scatterTraces = [];
+      const makeCustomData = r => {{
+        const pv = r._pv || parseEffortVariant(r.name);
+        return {{
+          id: r.id,
+          name: r.name,
+          familyKey: r._familyKey || JSON.stringify([r.creator, pv.family]),
+          isReasoning: pv.isReasoning,
+          rank: pv.rank,
+          creator: r.creator,
+          release_date: r.release_date,
+          intelligence_index: r.intelligence_index,
+          cost_per_task: r.cost_per_task,
+          blended_price_3_to_1: r.blended_price_3_to_1,
+          output_tps: r.output_tps,
+          ttfat_s: r.ttfat_s,
+          ttft_s: r.ttft_s,
+          e2e_s: r.e2e_s,
+          out_equiv_tokens_k: r.out_equiv_tokens_k,
+          est_task_gen_s: r.est_task_gen_s,
+        }};
+      }};
+      const makePointMeta = r => {{
+        const pv = r._pv || parseEffortVariant(r.name);
+        return {{
+          x: plotX(r),
+          y: plotY(r),
+          familyKey: r._familyKey || JSON.stringify([r.creator, pv.family]),
+          isReasoning: pv.isReasoning,
+          rank: pv.rank,
+          tag: pv.tag ? (EFFORT_SHORT_TAGS[pv.tag.toLowerCase()] || pv.tag) : null,
+        }};
+      }};
+
+      const isParetoLabeled = labelMode === "pareto";
+      const paretoColor = colorMode === "creator" ? tokens.paretoCreator : tokens.paretoLine;
+      traces.push({{
+        type: "scatter",
+        mode: isParetoLabeled ? "lines+text" : "lines",
+        name: "Cost × Time Frontier",
+        legendrank: 100,
+        x: frontier2D.map(plotX),
+        y: frontier2D.map(plotY),
+        text: isParetoLabeled ? frontier2D.map(r => shortLabel(r.name)) : undefined,
+        textposition: isParetoLabeled ? frontier2D.map((r, i) => edgeTextPos(normCoord(plotX(r), xMinPlot, xMaxPlot, scale === "log"), i)) : undefined,
+        textfont: isParetoLabeled ? {{ size: 10, color: tokens.paretoLabel }} : undefined,
+        hoverinfo: "skip",
+        line: {{ color: paretoColor, width: 1.5, dash: "dot" }},
+      }});
+
+      const showFamilyLines = Boolean(opts.showFamilyLines);
+      const topCreators = selectTopCreators(candidateRows, 9);
+      const familyColorMap = creatorColorMap(topCreators, tokens);
+      if (showFamilyLines || colorMode === "creator") {{
+        const familyGroups = new Map();
+        for (const r of candidateRows) {{
+          const pv = r._pv || parseEffortVariant(r.name);
+          if (!pv.isReasoning) continue;
+          const fKey = r._familyKey || JSON.stringify([r.creator, pv.family]);
+          if (!familyGroups.has(fKey)) familyGroups.set(fKey, []);
+          familyGroups.get(fKey).push({{ row: r, rank: pv.rank, family: pv.family }});
+        }}
+        const linesByCreator = new Map();
+        for (const items of familyGroups.values()) {{
+          if (items.length < 2) continue;
+          items.sort((a, b) => (a.rank - b.rank) || ((plotX(a.row) ?? 0) - (plotX(b.row) ?? 0)) || a.row.name.localeCompare(b.row.name));
+          const creator = items[0].row.creator;
+          const grp = topCreators.includes(creator) ? creator : "Other";
+          if (!linesByCreator.has(grp)) linesByCreator.set(grp, []);
+          linesByCreator.get(grp).push({{ family: items[0].family, items }});
+        }}
+        for (const grp of [...topCreators, "Other"]) {{
+          const segs = linesByCreator.get(grp);
+          if (!segs) continue;
+          const xs = [];
+          const ys = [];
+          segs.forEach((seg, idx) => {{
+            if (idx > 0) {{ xs.push(null); ys.push(null); }}
+            for (const it of seg.items) {{
+              xs.push(plotX(it.row));
+              ys.push(plotY(it.row));
+            }}
+          }});
+          traces.push({{
+            type: "scatter",
+            mode: "lines",
+            name: colorMode !== "creator" ? grp : (segs.length === 1 ? `${{grp}} · ${{segs[0].family}}` : `${{grp}} · Reasoning families`),
+            legendgroup: grp,
+            legendrank: grp === "Other" ? 30 : 20,
+            x: xs,
+            y: ys,
+            line: {{ color: familyColorMap.get(grp), width: 1.5 }},
+            opacity: paretoOnly ? 0.14 : (colorMode === "creator" ? 0.55 : 0.48),
+            showlegend: colorMode !== "creator",
+            hoverinfo: "skip",
+          }});
+        }}
+      }}
+
+      if (colorMode === "creator") {{
+        const byGroup = new Map();
+        for (const c of topCreators) byGroup.set(c, []);
+        for (const r of candidateRows) {{
+          const grp = byGroup.has(r.creator) ? r.creator : "Other";
+          if (!byGroup.has(grp)) byGroup.set(grp, []);
+          byGroup.get(grp).push(r);
+        }}
+        for (const grp of [...topCreators, "Other"]) {{
+          const items = byGroup.get(grp);
+          if (!items || items.length === 0) continue;
+          const baseOp = pointOpacity(items);
+          const traceIdx = traces.length;
+          traces.push({{
+            type: "scatter",
+            mode: "markers",
+            name: grp,
+            legendgroup: grp,
+            legendrank: grp === "Other" ? 30 : 20,
+            x: items.map(plotX),
+            y: items.map(plotY),
+            customdata: items.map(makeCustomData),
+            text: items.map(r => r._hoverText ?? hoverText(r)),
+            hoverinfo: "none",
+            marker: {{
+              size: 10,
+              color: familyColorMap.get(grp),
+              opacity: baseOp,
+              line: {{ width: 1, color: tokens.markerStroke }},
+            }},
+          }});
+          scatterTraces.push({{ traceIdx, baseOpacity: baseOp, points: items.map(makePointMeta) }});
+        }}
+      }} else {{
+        const paidOp = pointOpacity(posRows);
+        const paidIdx = traces.length;
+        traces.push({{
+          type: "scatter",
+          mode: "markers",
+          name: "Models",
+          legendrank: 10,
+          x: posRows.map(r => r.cost_per_task),
+          y: posRows.map(plotY),
+          customdata: posRows.map(makeCustomData),
+          text: posRows.map(r => r._hoverText ?? hoverText(r)),
+          hoverinfo: "none",
+          marker: {{
+            size: 10,
+            opacity: paidOp,
+            color: posRows.map(r => r.intelligence_index),
+            colorscale: tokens.plasma,
+            showscale: posRows.length > 0,
+            colorbar: {{ title: "Intelligence Index", thickness: 13, outlinewidth: 0 }},
+            line: {{ width: 1, color: tokens.markerStroke }},
+          }},
+        }});
+        scatterTraces.push({{ traceIdx: paidIdx, baseOpacity: paidOp, points: posRows.map(makePointMeta) }});
+        if (zeroRows.length > 0) {{
+          const zOp = pointOpacity(zeroRows);
+          const zIdx = traces.length;
+          traces.push({{
+            type: "scatter",
+            mode: "markers",
+            name: scale === "log" ? "$0 Models (log floor)" : "$0 Models",
+            x: zeroRows.map(plotX),
+            y: zeroRows.map(plotY),
+            customdata: zeroRows.map(makeCustomData),
+            text: zeroRows.map(r => r._hoverText ?? hoverText(r)),
+            hoverinfo: "none",
+            marker: {{
+              size: 11,
+              symbol: "diamond",
+              color: tokens.zeroMarker,
+              opacity: zOp,
+              line: {{ width: 1, color: tokens.zeroStroke }},
+            }},
+          }});
+          scatterTraces.push({{ traceIdx: zIdx, baseOpacity: zOp, points: zeroRows.map(makePointMeta) }});
+        }}
+      }}
+
+      const xaxisCfg = {{ title: "Cost per Task (USD)", type: scale, gridcolor: tokens.grid }};
+      if (scale === "log" && plottedXs.length > 0) {{
+        const posMinPlot = posRows.length > 0 ? Math.min(...posRows.map(r => r.cost_per_task)) : xMinPlot;
+        const ticks = buildLogTicks(zeroRows.length > 0 ? posMinPlot : xMinPlot, xMaxPlot, true);
+        if (zeroRows.length > 0) {{
+          if (ticks.tickvals.length === 0 || (Math.log10(ticks.tickvals[0]) - Math.log10(logFloor)) >= 0.22) {{
+            ticks.tickvals.unshift(logFloor);
+            ticks.ticktext.unshift("$0");
+          }}
+        }}
+        if (ticks.tickvals.length > 0) {{
+          xaxisCfg.tickmode = "array";
+          xaxisCfg.tickvals = ticks.tickvals;
+          xaxisCfg.ticktext = ticks.ticktext;
+        }}
+        xaxisCfg.range = [Math.log10(xMinPlot) - 0.08, Math.log10(xMaxPlot) + 0.14];
+      }} else if (scale === "linear" && plottedXs.length > 0) {{
+        const span = xMaxPlot - xMinPlot;
+        xaxisCfg.range = span > 0 ? [xMinPlot - 0.05 * span, xMaxPlot * 1.15] : [xMinPlot - 0.1, xMaxPlot * 1.15 + 0.1];
+      }}
+
+      const yaxisCfg = {{ title: waitMeta.label, type: scale, gridcolor: tokens.grid }};
+      if (scale === "log" && plottedYs.length > 0) {{
+        const yTicks = buildLogTicks(yMinPlot, yMaxPlot, false);
+        if (yTicks.tickvals.length > 0) {{
+          yaxisCfg.tickmode = "array";
+          yaxisCfg.tickvals = yTicks.tickvals;
+          yaxisCfg.ticktext = yTicks.ticktext;
+        }}
+        yaxisCfg.range = [Math.log10(yMinPlot) - 0.08, Math.log10(yMaxPlot) + 0.14];
+      }} else if (scale === "linear" && plottedYs.length > 0) {{
+        const ySpan = Math.max(0.1, yMaxPlot - yMinPlot);
+        yaxisCfg.range = [yMinPlot - 0.06 * ySpan, yMaxPlot + 0.08 * ySpan];
+      }}
+      if (xaxisCfg.range) bounds.xRange = xaxisCfg.range;
+      if (yaxisCfg.range) bounds.yRange = yaxisCfg.range;
+
+      const legendItemCount = traces.filter(t => t.showlegend !== false).length;
+      const layoutBase = baseLayout(tokens);
+      const marginT = (colorMode === "creator" || showFamilyLines) ? (legendItemCount > 6 ? 116 : 98) : 84;
+      layoutBase.margin = {{ ...layoutBase.margin, t: marginT }};
+      const gdEl = typeof document !== "undefined" && typeof document.getElementById === "function" ? document.getElementById(divId) : null;
+      const containerW = (gdEl && gdEl.clientWidth > 200) ? gdEl.clientWidth : 1120;
+      const containerH = (gdEl && gdEl.clientHeight > 200) ? gdEl.clientHeight : 540;
+      const estPlotW = Math.max(360, containerW - 64 - (colorMode !== "creator" ? 105 : 28));
+      const estPlotH = Math.max(240, containerH - marginT - 56);
+
+      const placedLabelFamilies = [];
+      const annotations = [];
+      if (labelMode === "auto") {{
+        const familyGroups = buildFamilyLabelCandidates(candidateRows, frontier3DIdSet, search, matches, plotX);
+        const placed = placeFamilyLabels(familyGroups, "cost_per_task", yKey, scale, bounds, candidateRows, {{
+          plotW: estPlotW,
+          plotH: estPlotH,
+          maxLabels: familyGroups.length > 35 ? 28 : 30,
+          yLog: scale === "log",
+        }});
+        for (const p of placed) {{
+          const grp = topCreators.includes(p.creator) ? p.creator : "Other";
+          const isOther = grp === "Other";
+          const cColor = isOther
+            ? (tokens.isLight ? "#94a3b8" : "#475569")
+            : (familyColorMap.get(grp) || tokens.paretoLabel);
+          annotations.push({{
+            xref: "x",
+            yref: "y",
+            x: scale === "log" ? Math.log10(p.anchorX) : p.anchorX,
+            y: scale === "log" ? Math.log10(p.anchorY) : p.anchorY,
+            axref: "pixel",
+            ayref: "pixel",
+            ax: Math.round(p.ax),
+            ay: Math.round(p.ay),
+            xanchor: p.xanchor,
+            yanchor: p.yanchor,
+            text: escHtml(p.label),
+            showarrow: true,
+            arrowhead: 0,
+            arrowwidth: 1.1,
+            standoff: 5,
+            arrowcolor: cColor,
+            bgcolor: tokens.isLight ? "rgba(255,255,255,0.88)" : "rgba(15,23,42,0.86)",
+            bordercolor: cColor,
+            borderwidth: 1,
+            borderpad: 2,
+            font: {{ size: 10, color: isOther ? tokens.muted : tokens.text }},
+            captureevents: false,
+            name: p.familyKey,
+          }});
+          placedLabelFamilies.push(p.familyKey);
+        }}
+      }}
+
+      const images = candidateRows.length >= 4 ? buildSweetSpotImages(tokens, "bottom-left") : [];
+      if (candidateRows.length >= 4) {{
+        annotations.push({{
+          xref: "paper",
+          yref: "paper",
+          x: 0.012,
+          y: 0.025,
+          xanchor: "left",
+          yanchor: "bottom",
+          text: "Cheap & Fast",
+          showarrow: false,
+          font: {{ size: 11, color: tokens.sweetSpotText }},
+        }});
+      }} else if (candidateRows.length === 0) {{
+        annotations.push({{
+          xref: "paper",
+          yref: "paper",
+          x: 0.5,
+          y: 0.5,
+          xanchor: "center",
+          yanchor: "middle",
+          text: "No models match current filters",
+          showarrow: false,
+          font: {{ size: 14, color: tokens.muted }},
+        }});
+      }}
+
+      const hoverLineColor = tokens.isLight ? "#0f172a" : "#f8fafc";
+      traces.push({{
+        type: "scatter",
+        mode: "lines+markers",
+        name: "__hover_family_line",
+        x: [],
+        y: [],
+        visible: false,
+        showlegend: false,
+        hoverinfo: "skip",
+        line: {{ color: hoverLineColor, width: 2.5 }},
+        marker: {{ size: 13, symbol: "circle-open", color: hoverLineColor, line: {{ width: 2, color: hoverLineColor }} }},
+      }});
+      const hoverState = {{ hoverLineTraceIdx: traces.length - 1, scatterTraces, hoverLineColor, haloColor: tokens.plotBg, labelFamilies: placedLabelFamilies }};
+      const chartTitle = `Cost per Task vs. ${{waitMeta.title}} vs. ${{colorMode === "creator" ? "Creator" : "Intelligence Index"}}`;
+      plotChart(divId, traces, {{
+        ...layoutBase,
+        title: titleObj(chartTitle),
+        xaxis: xaxisCfg,
+        yaxis: yaxisCfg,
+        shapes: [],
+        images,
+        annotations,
+        legend: {{ orientation: "h", x: 0, y: 1.02, xanchor: "left", yanchor: "bottom" }},
+      }}, {{ responsive: true }});
+      attachFamilyHover(divId, hoverState, opts.onModelClick);
+    }}
+
     function renderCapabilities(rows, tokens) {{
       const caps = PAYLOAD.capabilities;
       const scored = rows
@@ -2787,6 +3204,9 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
           renderTradeoff("chart-cost", "note-cost", filtered, "cost_per_task", "Cost per Task (USD)", `Intelligence Index vs. Cost per Task vs. ${{colorSuffix}}`, scale, includeZero, true, tradeOpts);
           renderTradeoff("chart-blended", "note-blended", filtered, "blended_price_3_to_1", "Blended 3:1 Price ($ / 1M tokens)", `Intelligence Index vs. Blended 3:1 Price vs. ${{colorSuffix}}`, scale, includeZero, true, tradeOpts);
         }}
+        if (scope === "all" || scope === "cost" || scope === "wait" || scope === "tradeoff" || scope === "search") {{
+          renderCostTimeChart("chart-cost-time", "note-cost-time", filtered, waitMetric, scale, includeZero, tradeOpts);
+        }}
         if (scope === "all" || scope === "wait" || scope === "tradeoff" || scope === "search") {{
           const waitTitle = `Intelligence Index vs. ${{waitMeta.title}} vs. ${{waitColorSuffix}}`;
           renderTradeoff("chart-wait", "note-wait", filtered, waitMetric, waitMeta.label, waitTitle, scale, includeZero, false, {{ ...tradeOpts, customNote: waitMeta.note }});
@@ -2799,7 +3219,7 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
           renderLatencyAndCache(filtered, tokens);
           renderModelTable(filtered);
           pinnedByChart.clear();
-          for (const id of ["chart-cost", "chart-wait", "chart-blended", "chart-timeline"]) {{
+          for (const id of ["chart-cost", "chart-cost-time", "chart-wait", "chart-blended", "chart-timeline"]) {{
             setInspector(id, null);
           }}
         }}
@@ -2899,7 +3319,7 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
             }}
           }} else if (ev.key === "Escape") {{
             pinnedByChart.clear();
-            for (const id of ["chart-cost", "chart-wait", "chart-blended", "chart-timeline"]) {{
+            for (const id of ["chart-cost", "chart-cost-time", "chart-wait", "chart-blended", "chart-timeline"]) {{
               setInspector(id, null);
               const gdEsc = document.getElementById(id);
               if (gdEsc && gdEsc.__aaHoverState) {{

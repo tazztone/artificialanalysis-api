@@ -274,6 +274,7 @@ class ChartTests(unittest.TestCase):
             self.assertIn("https://artificialanalysis.ai/", html)
             for chart_id in (
                 "chart-cost",
+                "chart-cost-time",
                 "chart-wait",
                 "chart-blended",
                 "chart-capabilities",
@@ -1780,9 +1781,9 @@ function mkEl(id) {{
 for (const id of [
   "creator-filter","date-filter","scale-filter","zero-filter","color-mode","label-mode",
   "search-filter","wait-metric","min-ii-filter","theme-toggle","reset-filters",
-  "summary-meta","note-cost","note-wait","note-blended","chart-cost","chart-wait",
+  "summary-meta","note-cost","note-cost-time","note-wait","note-blended","chart-cost","chart-cost-time","chart-wait",
   "chart-blended","chart-capabilities","chart-timeline","chart-latency-cache",
-  "inspector-cost","inspector-wait","inspector-blended","inspector-timeline",
+  "inspector-cost","inspector-cost-time","inspector-wait","inspector-blended","inspector-timeline",
   "show-family-lines","preset-filter","exclude-models","toggle-exclusions","exclusion-panel",
   "provider-checkboxes","provider-search","providers-all","providers-none","last-clicked-action",
   "save-preset-name","save-preset-btn","delete-preset-btn","active-filters-bar","model-count-badge",
@@ -1865,9 +1866,9 @@ function mkEl(id) {{
 for (const id of [
   "creator-filter","date-filter","scale-filter","zero-filter","color-mode","label-mode",
   "search-filter","wait-metric","min-ii-filter","theme-toggle","reset-filters",
-  "summary-meta","note-cost","note-wait","note-blended","chart-cost","chart-wait",
+  "summary-meta","note-cost","note-cost-time","note-wait","note-blended","chart-cost","chart-cost-time","chart-wait",
   "chart-blended","chart-capabilities","chart-timeline","chart-latency-cache",
-  "inspector-cost","inspector-wait","inspector-blended","inspector-timeline",
+  "inspector-cost","inspector-cost-time","inspector-wait","inspector-blended","inspector-timeline",
   "show-family-lines","preset-filter","exclude-models","toggle-exclusions","exclusion-panel",
   "provider-checkboxes","providers-all","providers-none","last-clicked-action"
 ]) els[id] = mkEl(id);
@@ -2165,9 +2166,9 @@ setTimeout(() => {{
         proc = subprocess.run(["node"], input=script, capture_output=True, text=True, check=True)
         out = json.loads(proc.stdout)
         self.assertTrue(out["initUsesReact"])
-        self.assertEqual(out["revs"], [1, 2, 3, 4, 5, 6])
-        self.assertEqual(out["waitScopeIds"], ["chart-wait"])
-        self.assertEqual(out["scaleScopeIds"], ["chart-cost", "chart-blended", "chart-wait"])
+        self.assertEqual(out["revs"], [1, 2, 3, 4, 5, 6, 7])
+        self.assertEqual(out["waitScopeIds"], ["chart-cost-time", "chart-wait"])
+        self.assertEqual(out["scaleScopeIds"], ["chart-cost", "chart-blended", "chart-cost-time", "chart-wait"])
         self.assertEqual(out["mergedLineCount"], 1)
         self.assertEqual(out["mergedLineX"], [0.2, 0.5, None, 0.3, 0.7])
         self.assertEqual(out["debCount"], 1)
@@ -3003,6 +3004,112 @@ console.log(JSON.stringify({{ insp, csv }}));
         self.assertIn("Est. Gen*: 23.1m", out["insp"])
         self.assertIn("E2E (s),Out-Equiv Tok/Task (k),Est. Task Gen* (s)", out["csv"])
         self.assertIn("12.5,125,1388.89", out["csv"])
+
+    def test_phase2_pareto_min_min_and_3d_math(self):
+        from build_charts import render_html
+
+        if not shutil.which("node"):
+            self.skipTest("node not available")
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / "charts.html"
+            render_html({"synced_at": "2026-11-24T15:00:00+00:00", "tier": "free", "intelligence_index_version": 5, "count": 0, "data": []}, out_path=out)
+            html_text = out.read_text(encoding="utf-8")
+        js = re.findall(r"<script>(.*?)</script>", html_text, re.S)[-1]
+        fn_code = js.split("function init()")[0]
+        script = f"""
+global.document = {{
+  documentElement: {{ setAttribute() {{}} }},
+  getElementById() {{ return {{ textContent: '{{"rows":[],"capabilities":[],"intelligence_index_version":5,"synced_at":""}}' }}; }},
+}};
+{fn_code}
+const pts = [
+  {{ id: "a", cost: 1.0, time: 10.0, ii: 50 }},
+  {{ id: "b", cost: 2.0, time: 5.0, ii: 50 }},
+  {{ id: "c", cost: 2.0, time: 12.0, ii: 45 }},  // dominated in 2D by a, and in 3D by a
+  {{ id: "d", cost: 3.0, time: 15.0, ii: 62 }},  // dominated in 2D, but non-dominated in 3D (highest II)
+  {{ id: "e", cost: 1.0, time: 10.0, ii: 55 }},  // dominates a in 3D, ties a in 2D (different II)
+];
+const f2 = paretoFrontierMinMin(pts, "cost", "time").map(p => p.id);
+const f3 = paretoFrontier3D(pts, "cost", "time", "ii").map(p => p.id);
+console.log(JSON.stringify({{ f2, f3 }}));
+"""
+        out = json.loads(subprocess.run(["node"], input=script, capture_output=True, text=True, check=True).stdout)
+        self.assertEqual(out["f2"], ["a", "b"])
+        self.assertEqual(set(out["f3"]), {"b", "d", "e"})
+
+    def test_phase2_cost_time_chart_rendering_and_pareto_only(self):
+        if not shutil.which("node"):
+            self.skipTest("node not available")
+        # a: cheap+fast low-II; b: dominated; c: expensive+slow high-II (3D Pareto)
+        m1 = self._make_model("a", "Model A", 40.0, 0.5, ttfat=1.0, tps=100.0, e2e=5.0)
+        m2 = self._make_model("b", "Model B", 35.0, 1.0, ttfat=2.0, tps=80.0, e2e=10.0)
+        m3 = self._make_model("c", "Model C", 62.0, 4.0, ttfat=8.0, tps=90.0, e2e=40.0)
+        res = self._run_chart_js([m1, m2, m3], wait_metric="e2e_s", color_mode="speed")
+        ct = res["plots"]["chart-cost-time"]
+        self.assertIn("Cost per Task vs. E2E Response Time vs. Intelligence Index", ct["layout"]["title"]["text"])
+        self.assertEqual(ct["layout"]["xaxis"]["type"], "log")
+        self.assertEqual(ct["layout"]["yaxis"]["type"], "log")
+        models_tr = [t for t in ct["traces"] if t.get("name") == "Models"][0]
+        self.assertEqual(models_tr["x"], [0.5, 1.0, 4.0])
+        self.assertEqual(models_tr["y"], [5.0, 10.0, 40.0])
+        self.assertEqual(models_tr["marker"]["color"], [40.0, 35.0, 62.0])
+        self.assertEqual(models_tr["marker"]["colorbar"]["title"], "Intelligence Index")
+        frontier_tr = [t for t in ct["traces"] if t.get("name") == "Cost × Time Frontier"][0]
+        self.assertEqual(frontier_tr["x"], [0.5])
+        self.assertEqual(frontier_tr["y"], [5.0])
+
+        # Creator color mode
+        res_creator = self._run_chart_js([m1, m2, m3], wait_metric="e2e_s", color_mode="creator")
+        ct_c = res_creator["plots"]["chart-cost-time"]
+        self.assertIn("Creator", ct_c["layout"]["title"]["text"])
+
+    def test_phase2_cost_time_zero_cost_and_est_gen_exclusion(self):
+        if not shutil.which("node"):
+            self.skipTest("node not available")
+        models = self._sample_models()
+        # Give zero-cost model e2e_s so it plots on cost-time with E2E, but is excluded under est_task_gen_s
+        models[0]["performance"] = {"median_end_to_end_response_time_seconds": 3.0}
+        models[0]["performance_v3"] = {
+            "mean_output_tokens_per_second": 50.0,
+            "mean_time_to_first_token_seconds": 0.5,
+            "mean_time_to_first_answer_token_seconds": 1.0,
+        }
+        res_e2e = self._run_chart_js(models, wait_metric="e2e_s", include_zero=True)
+        ct_traces = res_e2e["plots"]["chart-cost-time"]["traces"]
+        zero_tr = [t for t in ct_traces if "$0 Models" in t.get("name", "")]
+        self.assertEqual(len(zero_tr), 1)
+        self.assertEqual(zero_tr[0]["y"], [3.0])
+
+        res_gen = self._run_chart_js(models, wait_metric="est_task_gen_s", include_zero=True)
+        ct_gen_traces = res_gen["plots"]["chart-cost-time"]["traces"]
+        zero_gen = [t for t in ct_gen_traces if "$0 Models" in t.get("name", "")]
+        self.assertEqual(len(zero_gen), 0)
+
+    def test_phase2_cost_time_log_y_labels_and_min_ii_options(self):
+        from build_charts import render_html
+
+        if not shutil.which("node"):
+            self.skipTest("node not available")
+        m1 = self._make_model("a1", "Alpha (Low)", 40.0, 0.5, ttfat=1.0, tps=100.0, e2e=6.0)
+        m2 = self._make_model("a2", "Alpha (High)", 58.0, 2.0, ttfat=4.0, tps=100.0, e2e=24.0)
+        m3 = self._make_model("b1", "Beta (High)", 61.0, 4.0, ttfat=6.0, tps=80.0, e2e=60.0)
+        res = self._run_chart_js([m1, m2, m3], scale="log", label_mode="auto", wait_metric="e2e_s")
+        ct = res["plots"]["chart-cost-time"]
+        anns = [a for a in ct["layout"]["annotations"] if a.get("showarrow") is True]
+        self.assertGreaterEqual(len(anns), 2)
+        for a in anns:
+            self.assertTrue(math.isfinite(a["x"]))
+            self.assertTrue(math.isfinite(a["y"]))
+            # On log Y, e2e >= 6.0 -> log10(y) < 2.0 (never raw 6..60)
+            self.assertLess(a["y"], 2.5)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / "charts.html"
+            render_html({"synced_at": "2026-11-24T15:00:00+00:00", "tier": "free", "intelligence_index_version": 5, "count": 0, "data": []}, out_path=out)
+            html_text = out.read_text(encoding="utf-8")
+        self.assertIn('id="chart-cost-time"', html_text)
+        self.assertIn('<option value="55">55+</option>', html_text)
+        self.assertIn('<option value="60">60+</option>', html_text)
 
 
 if __name__ == "__main__":
