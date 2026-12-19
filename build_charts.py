@@ -302,7 +302,7 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
       <label>Search:
         <input id="search-filter" type="search" placeholder="Model or creator... (/)" />
       </label>
-      <label title="Include $0 models (cost charts)"><input id="zero-filter" type="checkbox" checked /> Include $0</label>
+      <label title="Include $0 models (cost charts)"><input id="zero-filter" type="checkbox" /> Include $0</label>
       <label>Preset:
         <select id="preset-filter">
           <option value="__NONE__" selected>None</option>
@@ -346,7 +346,7 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
           <option value="off">Off</option>
         </select>
       </label>
-      <label title="Always show reasoning-effort model lines"><input id="show-family-lines" type="checkbox" /> Model lines</label>
+      <label title="Always show reasoning-effort model lines"><input id="show-family-lines" type="checkbox" checked /> Model lines</label>
       <label title="Dim non-Pareto models and focus frontier"><input id="pareto-only" type="checkbox" /> Pareto only</label>
     </div>
   </section>
@@ -1286,11 +1286,11 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
       if (Number(st.minII) > 0) add("minII", Number(st.minII));
       if (st.search && String(st.search).trim()) add("search", String(st.search).trim());
       if (st.scale && st.scale !== "log") add("scale", st.scale);
-      if (st.zero === false) add("zero", "0");
+      if (st.zero === true) add("zero", "1");
       if (st.wait && st.wait !== "e2e_s") add("wait", st.wait);
       if (st.color && st.color !== "speed") add("color", st.color);
       if (st.labels && st.labels !== "auto") add("labels", st.labels);
-      if (st.lines === true) add("lines", "1");
+      if (st.lines === false) add("lines", "0");
       if (st.pareto === true) add("pareto", "1");
       if (st.preset && st.preset !== "__NONE__") add("preset", st.preset);
       if (st.theme === "light") add("theme", "light");
@@ -3538,7 +3538,7 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
         creatorSel.value = "__ALL__";
         document.getElementById("date-filter").value = "";
         document.getElementById("scale-filter").value = "log";
-        document.getElementById("zero-filter").checked = true;
+        document.getElementById("zero-filter").checked = false;
         document.getElementById("color-mode").value = "speed";
         document.getElementById("label-mode").value = "auto";
         document.getElementById("search-filter").value = "";
@@ -3546,7 +3546,7 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
         document.getElementById("min-ii-filter").value = "0";
         document.getElementById("theme-toggle").value = "dark";
         saveTheme("dark");
-        document.getElementById("show-family-lines").checked = false;
+        document.getElementById("show-family-lines").checked = true;
         const pResetEl = document.getElementById("pareto-only");
         if (pResetEl) pResetEl.checked = false;
         if (presetSel) presetSel.value = "__NONE__";
@@ -3591,11 +3591,11 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
           document.getElementById("min-ii-filter").value = "0";
           document.getElementById("search-filter").value = "";
           document.getElementById("scale-filter").value = "log";
-          document.getElementById("zero-filter").checked = true;
+          document.getElementById("zero-filter").checked = false;
           document.getElementById("wait-metric").value = defaultWaitMetric;
           document.getElementById("color-mode").value = "speed";
           document.getElementById("label-mode").value = "auto";
-          document.getElementById("show-family-lines").checked = false;
+          document.getElementById("show-family-lines").checked = true;
           const pDefEl = document.getElementById("pareto-only");
           if (pDefEl) pDefEl.checked = false;
           if (presetSel) presetSel.value = "__NONE__";

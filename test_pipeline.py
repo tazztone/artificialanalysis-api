@@ -1065,8 +1065,8 @@ console.log(JSON.stringify({{ top, light: [...light], dark: [...dark] }}));
         self.assertIsInstance(models_tr["marker"]["colorscale"], list)
         self.assertEqual(models_tr["marker"]["colorbar"]["title"], "tok/s")
         self.assertLess(traces.index(lines_on[0]), traces.index(models_tr))
-        res_reset = self._run_chart_js(models, show_family_lines=True, trigger_reset=True)
-        self.assertFalse(res_reset["family_lines_checked"])
+        res_reset = self._run_chart_js(models, show_family_lines=False, trigger_reset=True)
+        self.assertTrue(res_reset["family_lines_checked"])
 
     def test_creator_color_mode_trajectories_and_reset(self):
         def mk(mid, name, creator, ii, cost_task):
@@ -2426,8 +2426,8 @@ global.document = {{
 global.Plotly = {{ react(id, traces, layout) {{ PLOTS[id] = {{ traces, layout }}; }}, newPlot(id, traces, layout) {{ PLOTS[id] = {{ traces, layout }}; }} }};
 {js}
 const modelsTrace = PLOTS["chart-cost"].traces.find(t => t.name === "Models");
-const defaultHash = serializeFilterState({{ creator: "__ALL__", scale: "log", zero: true, wait: "e2e_s", color: "speed", labels: "auto", lines: false, pareto: false, preset: "__NONE__" }});
-const customHash = serializeFilterState({{ creator: "OpenAI", minII: "35", pareto: true, zero: false, exclProv: ["Meta", "Z AI"] }});
+const defaultHash = serializeFilterState({{ creator: "__ALL__", scale: "log", zero: false, wait: "e2e_s", color: "speed", labels: "auto", lines: true, pareto: false, preset: "__NONE__" }});
+const customHash = serializeFilterState({{ creator: "OpenAI", minII: "35", pareto: true, zero: true, lines: false, exclProv: ["Meta", "Z AI"] }});
 const parsed = parseFilterStateHash(customHash);
 console.log(JSON.stringify({{ paretoOpacities: modelsTrace.marker.opacity, defaultHash, customHash, parsed }}));
 """
@@ -2438,7 +2438,8 @@ console.log(JSON.stringify({{ paretoOpacities: modelsTrace.marker.opacity, defau
         self.assertIn("creator=OpenAI", out["customHash"])
         self.assertEqual(out["parsed"]["creator"], "OpenAI")
         self.assertIs(out["parsed"]["pareto"], True)
-        self.assertIs(out["parsed"]["zero"], False)
+        self.assertIs(out["parsed"]["zero"], True)
+        self.assertIs(out["parsed"]["lines"], False)
         self.assertEqual(out["parsed"]["exclProv"], ["Meta", "Z AI"])
 
     def test_audit_phase1_family_labels_leader_lines_and_multi_anchor(self):
