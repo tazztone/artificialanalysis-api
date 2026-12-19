@@ -3326,6 +3326,198 @@ console.log(JSON.stringify({{
         self.assertIs(empty["ctXTickLabels"], False)
         self.assertIs(empty["ctYTickLabels"], False)
 
+    def test_ui_critique_phase1_and_phase2_fixes(self):
+        from build_charts import render_html
+
+        if not shutil.which("node"):
+            self.skipTest("node not available")
+
+        m_zero = self._make_model("z0", "Zero Model (Low, Default Fallback)", 30.0, 0.0, ttfat=1.0, tps=100.0)
+        m_zero["performance"] = {}
+        m_zero["model_creator"] = {"id": "oai", "name": "OpenAI"}
+        m_zero["release_date"] = "2026-01-10"
+        m_a = self._make_model("a1", "Alpha Pro (Max, Default Fallback)", 60.0, 1.0, ttfat=2.0, tps=80.0)
+        m_a["performance"] = {}
+        m_a["model_creator"] = {"id": "oai", "name": "OpenAI"}
+        m_a["release_date"] = "2026-02-15"
+        m_a["performance_v3"] = {
+            "mean_output_tokens_per_second": 80.0,
+            "mean_time_to_first_token_seconds": 0.4,
+            "mean_time_to_first_answer_token_seconds": 2.0,
+        }
+        m_b = self._make_model("b1", "Beta NoTTFT", 40.0, 2.0, ttfat=5.0, tps=50.0)
+        m_b["performance"] = {}
+        m_b["model_creator"] = {"id": "ant", "name": "Anthropic"}
+        m_b["release_date"] = "2026-09-20"
+        m_b["performance_v3"] = {
+            "mean_output_tokens_per_second": 50.0,
+            "mean_time_to_first_token_seconds": None,
+            "mean_time_to_first_answer_token_seconds": 5.0,
+        }
+
+        payload = {
+            "synced_at": "2026-12-19T13:28:49.159647+00:00",
+            "tier": "free",
+            "intelligence_index_version": "4.0",
+            "data": [m_zero, m_a, m_b],
+        }
+        out_path = render_html(payload)
+        html_text = out_path.read_text(encoding="utf-8")
+
+        # Static HTML checks
+        self.assertIn('<meta name="description"', html_text)
+        self.assertNotIn("opacity:0.7", html_text)
+        self.assertIn('<th scope="col">Action</th>', html_text)
+        self.assertIn('data-col="e2e_s"', html_text)
+        self.assertIn("Synced 2026-12-19 13:28 UTC", html_text)
+        self.assertIn("overflow-x:auto", html_text)
+
+        js = html_text.split("<script>\n", 1)[1].split("\n  </script>", 1)[0]
+        data_text = html_text.split('<script id="aa-data" type="application/json">', 1)[1].split("</script>", 1)[0]
+
+        def run_js(pareto=False, color="speed", creator="__ALL__", hash_str="", width=1440):
+            script = f"""
+const DATA_TEXT = {json.dumps(data_text)};
+const els = {{}};
+const PLOTS = {{}};
+const e2eOpt = {{ value: "e2e_s", textContent: "E2E Response (s)", disabled: false }};
+const e2eTh = {{ hidden: false }};
+const winListeners = {{}};
+function mkNode(tag) {{
+  return {{
+    tagName: tag, value: "", textContent: "", innerHTML: "", dataset: {{}}, className: "", style: {{}}, attrs: {{}}, children: [], listeners: {{}},
+    setAttribute(k, v) {{ this.attrs[k] = String(v); }},
+    getAttribute(k) {{ return k in this.attrs ? this.attrs[k] : null; }},
+    appendChild(c) {{ this.children.push(c); return c; }},
+    replaceChildren(...cs) {{ this.children = cs; }},
+    addEventListener(ev, fn) {{ (this.listeners[ev] = this.listeners[ev] || []).push(fn); }},
+    querySelectorAll() {{ return []; }},
+    querySelector(sel) {{ return sel === 'th[data-col="e2e_s"]' ? e2eTh : null; }},
+  }};
+}}
+function mkEl(id) {{
+  return els[id] = els[id] || Object.assign(mkNode("div"), {{
+    id, checked: true, hidden: false,
+    on(ev, fn) {{ (this.listeners[ev] = this.listeners[ev] || []).push(fn); }},
+    removeAllListeners() {{}},
+  }});
+}}
+els["aa-data"] = {{ textContent: DATA_TEXT }};
+for (const id of ["creator-filter","date-filter","scale-filter","zero-filter","label-mode","search-filter","wait-metric","min-ii-filter","color-mode","theme-toggle","preset-filter","exclude-models","show-family-lines","pareto-only","model-table","model-table-body","controls-bar","toggle-controls","model-count-badge","note-cost","note-cost-time","note-latency-cache"]) mkEl(id);
+els["creator-filter"].value = {json.dumps(creator)};
+els["scale-filter"].value = "log";
+els["zero-filter"].checked = true;
+els["label-mode"].value = "auto";
+els["wait-metric"].value = "e2e_s";
+els["wait-metric"].options = [e2eOpt];
+els["min-ii-filter"].value = "0";
+els["color-mode"].value = {json.dumps(color)};
+els["theme-toggle"].value = "dark";
+els["preset-filter"].value = "__NONE__";
+els["show-family-lines"].checked = false;
+els["pareto-only"].type = "checkbox";
+els["pareto-only"].checked = {json.dumps(pareto)};
+global.location = {{ hash: {json.dumps(hash_str)}, pathname: "/charts.html", search: "" }};
+global.history = {{ replaceState(_s, _t, u) {{ global.location.hash = String(u).startsWith("#") ? u : ""; }} }};
+global.window = {{
+  innerWidth: {width},
+  addEventListener(ev, fn) {{ (winListeners[ev] = winListeners[ev] || []).push(fn); }},
+}};
+global.document = {{
+  documentElement: {{ setAttribute() {{}} }},
+  getElementById(id) {{ return els[id] || mkEl(id); }},
+  createElement(tag) {{ return mkNode(tag); }},
+  createTextNode(t) {{ return {{ textContent: t }}; }},
+  addEventListener() {{}},
+}};
+global.Plotly = {{ react(id, traces, layout) {{ PLOTS[id] = {{ traces, layout }}; }}, newPlot(id, traces, layout) {{ PLOTS[id] = {{ traces, layout }}; }} }};
+{js}
+const firstRow = els["model-table-body"].children[0];
+const firstRowHideAria = firstRow ? firstRow.children[firstRow.children.length - 1].children[0].getAttribute("aria-label") : null;
+const firstRowCells = firstRow ? firstRow.children.length : 0;
+const firstRowII = firstRow ? firstRow.children[3].textContent : null;
+const firstRowSpeed = firstRow ? firstRow.children[6].textContent : null;
+const lcTitleBefore = PLOTS["chart-latency-cache"].layout.title.text;
+const lcNote = els["note-latency-cache"].textContent;
+const tlLegend = PLOTS["chart-timeline"].traces.filter(t => t.name !== "Cumulative Frontier").map(t => ({{ name: t.name, showlegend: t.showlegend }}));
+const tlTickFormat = PLOTS["chart-timeline"].layout.xaxis.tickformat;
+const costShapes = PLOTS["chart-cost"].layout.shapes || [];
+const costNote = els["note-cost"].textContent;
+const ctNote = els["note-cost-time"].textContent;
+const badge = els["model-count-badge"].textContent;
+const themeHash = serializeFilterState({{ theme: "light" }});
+const darkHash = serializeFilterState({{ theme: "dark" }});
+const noSpeedLeg = (PLOTS["chart-cost"].traces.find(t => t.name === "No speed data") || {{}}).showlegend;
+const zeroLeg = (PLOTS["chart-cost"].traces.find(t => t.name && t.name.includes("$0 Models")) || {{}}).showlegend;
+const umap = uniqueLabelMap([{{ id: "1", name: "Claude (Max, Default Fallback)", creator: "A" }}, {{ id: "2", name: "constructor", creator: "A" }}, {{ id: "3", name: "constructor", creator: "B" }}]);
+const controlsHidden = els["controls-bar"].hidden;
+const toggleExpanded = els["toggle-controls"].getAttribute("aria-expanded");
+
+// Simulate hashchange back to OpenAI + light
+global.location.hash = "#creator=OpenAI&theme=light";
+for (const fn of (winListeners.hashchange || [])) fn();
+const afterHashCreator = els["creator-filter"].value;
+const afterHashTheme = els["theme-toggle"].value;
+const afterHashTlLegend = PLOTS["chart-timeline"].traces.filter(t => t.name !== "Cumulative Frontier").map(t => ({{ name: t.name, showlegend: t.showlegend }}));
+
+console.log(JSON.stringify({{
+  e2eDisabled: e2eOpt.disabled,
+  e2eThHidden: e2eTh.hidden,
+  firstRowCells,
+  firstRowHideAria,
+  firstRowII,
+  firstRowSpeed,
+  lcTitleBefore,
+  lcNote,
+  tlLegend,
+  tlTickFormat,
+  costShapesLen: costShapes.length,
+  costNote,
+  ctNote,
+  badge,
+  themeHash,
+  darkHash,
+  noSpeedLeg,
+  zeroLeg,
+  umapVals: [...umap.values()],
+  controlsHidden,
+  toggleExpanded,
+  afterHashCreator,
+  afterHashTheme,
+  afterHashTlLegend,
+}}));
+"""
+            return json.loads(subprocess.run(["node"], input=script, capture_output=True, text=True, check=True).stdout)
+
+        base = run_js(pareto=False, color="creator", width=390)
+        self.assertTrue(base["e2eDisabled"])
+        self.assertTrue(base["e2eThHidden"])
+        self.assertEqual(base["firstRowCells"], 12)  # 13 minus hidden E2E column
+        self.assertEqual(base["firstRowHideAria"], "Hide Alpha Pro (Max, Default Fallback)")
+        self.assertEqual(base["firstRowII"], "60")
+        self.assertEqual(base["firstRowSpeed"], "80 tok/s")
+        self.assertIn("Top 2 with TTFT", base["lcTitleBefore"])
+        self.assertIn("missing TTFT data", base["lcNote"])
+        self.assertTrue(all(x["showlegend"] for x in base["tlLegend"]))
+        self.assertEqual(base["tlTickFormat"], "%b %Y")
+        self.assertEqual(base["costShapesLen"], 1)
+        self.assertIn("mirrors Cost/Task above in Creator color mode", base["ctNote"])
+        self.assertEqual(base["badge"], "3/3 models · 3 plotted")
+        self.assertEqual(base["themeHash"], "#theme=light")
+        self.assertEqual(base["darkHash"], "")
+        self.assertEqual(base["umapVals"], ["Claude (Max)", "constructor (A)", "constructor (B)"])
+        self.assertTrue(base["controlsHidden"])
+        self.assertEqual(base["toggleExpanded"], "false")
+        self.assertEqual(base["afterHashCreator"], "OpenAI")
+        self.assertEqual(base["afterHashTheme"], "light")
+        self.assertEqual(len(base["afterHashTlLegend"]), 1)
+        self.assertFalse(base["afterHashTlLegend"][0]["showlegend"])
+
+        par = run_js(pareto=True, color="time")
+        self.assertIn("Showing 2 Pareto models (of 3 scored", par["costNote"])
+        self.assertIn("mirrors Cost/Task above in Time color mode", par["ctNote"])
+        self.assertFalse(par["controlsHidden"])
+
 
 if __name__ == "__main__":
     unittest.main()
