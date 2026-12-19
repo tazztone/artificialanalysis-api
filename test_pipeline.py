@@ -3114,6 +3114,126 @@ console.log(JSON.stringify({{ f2, f3 }}));
         self.assertIn('<option value="55">55+</option>', html_text)
         self.assertIn('<option value="60">60+</option>', html_text)
 
+    def test_ui_polish_timeline_inspector_contrast_a11y_and_cdn(self):
+        from build_charts import render_html
+
+        if not shutil.which("node"):
+            self.skipTest("node not available")
+        m1 = self._make_model("a1", "Alpha (Low)", 40.0, 0.5, ttfat=1.0, tps=100.0, e2e=6.0)
+        m1["model_creator"] = {"id": "a", "name": "LabA"}
+        m1["pricing"] = {"price_1m_input_tokens": 1.0, "price_1m_output_tokens": 2.0, "price_1m_cached_input_tokens": 0.25}
+        m2 = self._make_model("a2", "Alpha (High)", 58.0, 2.0, ttfat=4.0, tps=100.0, e2e=24.0)
+        m2["model_creator"] = {"id": "a", "name": "LabA"}
+        m2["pricing"] = {"price_1m_input_tokens": 1.0, "price_1m_output_tokens": 2.0, "price_1m_cached_input_tokens": 0.25}
+
+        res_light = self._run_chart_js([m1, m2], theme="light")
+        tl_trace = [t for t in res_light["plots"]["chart-timeline"]["traces"] if t.get("mode") == "markers"][0]
+        tl_datum = tl_trace["customdata"][0]
+        for key in ("e2e_s", "out_equiv_tokens_k", "est_task_gen_s"):
+            self.assertIn(key, tl_datum)
+            self.assertIsNotNone(tl_datum[key])
+
+        lc_colors = [t["marker"]["color"] for t in res_light["plots"]["chart-latency-cache"]["traces"]]
+        self.assertEqual(lc_colors, ["#0284c7", "#b45309", "#059669"])
+
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / "charts.html"
+            render_html({"synced_at": "2026-11-24T15:00:00+00:00", "tier": "free", "intelligence_index_version": 5, "count": 2, "data": [m1, m2]}, out_path=out)
+            html_text = out.read_text(encoding="utf-8")
+
+        for needle in (
+            "--warn:#b45309;",
+            ":focus-visible",
+            "@media (max-width: 900px)",
+            "#model-table td:first-child, #model-table th:first-child",
+            'aria-controls="exclusion-panel"',
+            'aria-sort="descending"',
+            'tabindex="0" role="button"',
+            '<span id="model-count-badge" class="model-badge">0/0 models</span>',
+        ):
+            self.assertIn(needle, html_text)
+
+        data_json = re.search(r'<script id="aa-data" type="application/json">(.*?)</script>', html_text, re.S).group(1).replace("<\\/", "</")
+        js = re.findall(r"<script>(.*?)</script>", html_text, re.S)[-1]
+        script = f"""
+const DATA_TEXT = {json.dumps(data_json)};
+const els = {{}};
+const mkSvgNode = tag => ({{
+  tagName: tag, attrs: {{}}, style: {{ opacity: "" }}, children: [], textContent: "",
+  setAttribute(k, v) {{ this.attrs[k] = String(v); }},
+  getAttribute(k) {{ return k in this.attrs ? this.attrs[k] : null; }},
+  appendChild(c) {{ this.children.push(c); return c; }},
+  replaceChildren(...cs) {{ this.children = cs; }},
+  querySelector(sel) {{ return sel === ".aa-hover-family-layer" ? (this.children.find(c => c.attrs.class === "aa-hover-family-layer") || null) : null; }},
+  querySelectorAll() {{ return []; }},
+}});
+const scatterLayer = mkSvgNode("g");
+function mkNode(tag) {{
+  return {{
+    tagName: tag, value: "", textContent: "", innerHTML: "", dataset: {{}}, className: "", style: {{}}, attrs: {{}}, children: [], listeners: {{}},
+    setAttribute(k, v) {{ this.attrs[k] = String(v); }},
+    getAttribute(k) {{ return k in this.attrs ? this.attrs[k] : null; }},
+    appendChild(c) {{ this.children.push(c); return c; }},
+    replaceChildren(...cs) {{ this.children = cs; }},
+    addEventListener(ev, fn) {{ (this.listeners[ev] = this.listeners[ev] || []).push(fn); }},
+    querySelectorAll() {{ return []; }},
+  }};
+}}
+const thName = Object.assign(mkNode("th"), {{ textContent: "Model", attrs: {{ "data-sort": "name", "aria-sort": "none" }} }});
+const thII = Object.assign(mkNode("th"), {{ textContent: "II ↓", attrs: {{ "data-sort": "intelligence_index", "aria-sort": "descending" }} }});
+function mkEl(id) {{
+  return els[id] = els[id] || Object.assign(mkNode("div"), {{
+    id, checked: true, hidden: id === "exclusion-panel",
+    on(ev, fn) {{ (this.listeners[ev] = this.listeners[ev] || []).push(fn); }},
+    removeAllListeners() {{}},
+    querySelector(sel) {{ return sel === ".scatterlayer" ? scatterLayer : null; }},
+    querySelectorAll(sel) {{ return id === "model-table" && sel === "th[data-sort]" ? [thName, thII] : []; }},
+    _fullLayout: {{ xaxis: {{ d2p: v => v * 20 }}, yaxis: {{ d2p: v => 400 - v * 5 }} }},
+  }});
+}}
+els["aa-data"] = {{ textContent: DATA_TEXT }};
+for (const id of ["creator-filter","date-filter","scale-filter","zero-filter","label-mode","search-filter","wait-metric","min-ii-filter","color-mode","theme-toggle","preset-filter","exclude-models","show-family-lines","toggle-exclusions","exclusion-panel","model-table"]) mkEl(id);
+els["creator-filter"].value = "__ALL__";
+els["scale-filter"].value = "log";
+els["label-mode"].value = "auto";
+els["wait-metric"].value = "e2e_s";
+els["min-ii-filter"].value = "0";
+els["color-mode"].value = "speed";
+els["theme-toggle"].value = "dark";
+els["preset-filter"].value = "__NONE__";
+els["show-family-lines"].checked = false;
+global.document = {{
+  documentElement: {{ setAttribute() {{}} }},
+  getElementById(id) {{ return els[id] || mkEl(id); }},
+  createElement(tag) {{ return mkNode(tag); }},
+  createTextNode(t) {{ return {{ textContent: t }}; }},
+  createElementNS(_ns, tag) {{ return mkSvgNode(tag); }},
+  addEventListener() {{}},
+}};
+{js}
+const cdnMsg = els["chart-cost"].innerHTML;
+els["toggle-exclusions"].listeners.click[0]();
+const exclExpanded = els["toggle-exclusions"].getAttribute("aria-expanded");
+thName.listeners.keydown[0]({{ key: "Enter", preventDefault() {{}} }});
+const nameSortAfterEnter = thName.getAttribute("aria-sort");
+const iiSortAfterEnter = thII.getAttribute("aria-sort");
+const overlay = mkSvgNode("g");
+overlay.setAttribute("class", "aa-hover-family-layer");
+scatterLayer.appendChild(overlay);
+const st = {{ hoverLineColor: "#f8fafc", haloColor: "#0f172a", scatterTraces: [{{ traceIdx: 0, points: [{{ x: 0.5, y: 40, familyKey: "f1", isReasoning: true, rank: 1, tag: "L" }}, {{ x: 2.0, y: 58, familyKey: "f1", isReasoning: true, rank: 3, tag: "H" }}] }}] }};
+applyFamilyHoverVisual(els["chart-cost"], st, {{ familyKey: "f1" }});
+const overlayStyle = overlay.getAttribute("style") || "";
+const overlayTags = overlay.children.map(c => c.tagName);
+console.log(JSON.stringify({{ cdnMsg, exclExpanded, nameSortAfterEnter, iiSortAfterEnter, overlayStyle, overlayTags }}));
+"""
+        out = json.loads(subprocess.run(["node"], input=script, capture_output=True, text=True, check=True).stdout)
+        self.assertIn("cdn-error", out["cdnMsg"])
+        self.assertEqual(out["exclExpanded"], "true")
+        self.assertEqual(out["nameSortAfterEnter"], "ascending")
+        self.assertEqual(out["iiSortAfterEnter"], "none")
+        self.assertIn("drop-shadow", out["overlayStyle"])
+        self.assertEqual(out["overlayTags"], ["path", "circle", "text", "circle", "text"])
+
 
 if __name__ == "__main__":
     unittest.main()
