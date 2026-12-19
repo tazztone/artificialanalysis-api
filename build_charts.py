@@ -193,6 +193,7 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
     .card {{ background:var(--card); border:1px solid var(--border); border-radius:10px; padding:14px; scroll-margin-top:46px; }}
     .card-note {{ font-size:0.8rem; color:var(--muted); margin:4px 0 8px; }}
     .chart {{ width:100%; height:540px; }}
+    .cdn-error {{ display:flex; align-items:center; justify-content:center; height:100%; min-height:140px; padding:16px; text-align:center; color:var(--muted); border:1px dashed var(--border); border-radius:8px; font-size:0.9rem; }}
     .hover-inspector {{ display:flex; flex-wrap:nowrap; align-items:center; justify-content:space-between; gap:10px; height:62px; box-sizing:border-box; padding:6px 12px; margin:0 0 8px; font-size:0.78rem; line-height:1.35; color:var(--muted); background:var(--inspector-bg); border:1px solid var(--border); border-radius:8px; overflow:hidden; }}
     .hover-inspector.is-pinned {{ border-color:var(--accent); color:var(--text); }}
     .inspector-text {{ flex:1 1 auto; min-width:0; max-height:48px; overflow:hidden; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; }}
@@ -224,7 +225,7 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
       <div class="meta" id="summary-meta" title="{synced_str}">II v{title_ver} · synced {synced_str}</div>
     </div>
     <div class="header-actions">
-      <span id="model-count-badge" class="model-badge">0 plotted · 0/0 models</span>
+      <span id="model-count-badge" class="model-badge">0/0 models</span>
       <label>Theme:
         <select id="theme-toggle">
           <option value="dark" selected>Dark</option>
@@ -526,7 +527,7 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
       if (d.est_task_gen_s !== null && d.est_task_gen_s !== undefined) {{
         parts.push(`Est. Gen*: ${{formatDuration(d.est_task_gen_s)}}`);
       }}
-      return parts.join(" · ") + (isPinned ? "<br><i>Pinned · Esc to unpin</i>" : "<br><i>Click to pin actions (Click to hide / filter)</i>");
+      return parts.join(" · ") + (isPinned ? "<br><i>Pinned · Esc to unpin</i>" : "<br><i>Click to pin actions · Click to hide / filter</i>");
     }}
 
     const pinnedByChart = new Map();
@@ -586,6 +587,11 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
       }}
       if (typeof Plotly !== "undefined" && typeof Plotly.newPlot === "function") {{
         return Plotly.newPlot(divId, traces, lay, config);
+      }}
+      const el = document.getElementById(divId);
+      if (el && "innerHTML" in el && !(el.dataset && el.dataset.cdnError)) {{
+        el.innerHTML = '<div class="cdn-error">Chart library failed to load from cdn.plot.ly. Check network/ad-blocker and reload.</div>';
+        if (el.dataset) el.dataset.cdnError = "1";
       }}
     }}
 
@@ -1480,6 +1486,9 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
             if (coords.length >= 2) {{
               const strokeColor = hoverState.hoverLineColor || "#f8fafc";
               const haloColor = hoverState.haloColor || "#0f172a";
+              if (overlay.setAttribute) {{
+                overlay.setAttribute("style", `filter: drop-shadow(0 0 2px ${{haloColor}}) drop-shadow(0 0 2px ${{haloColor}});`);
+              }}
               const path = document.createElementNS(svgNs, "path");
               path.setAttribute("d", coords.map(([x, y], idx) => `${{idx === 0 ? "M" : "L"}} ${{x.toFixed(1)}} ${{y.toFixed(1)}}`).join(" "));
               path.setAttribute("fill", "none");
@@ -1505,7 +1514,7 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
                   txt.setAttribute("stroke", haloColor);
                   txt.setAttribute("stroke-width", "2.5");
                   txt.setAttribute("paint-order", "stroke");
-                  txt.setAttribute("font-size", "9");
+                  txt.setAttribute("font-size", "10.5");
                   txt.setAttribute("font-weight", "700");
                   txt.textContent = tag;
                   overlay.appendChild(txt);
@@ -2030,7 +2039,7 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
             bordercolor: cColor,
             borderwidth: 1,
             borderpad: 2,
-            font: {{ size: 10, color: isOther ? tokens.muted : tokens.text }},
+            font: {{ size: 11, color: isOther ? tokens.muted : tokens.text }},
             captureevents: false,
             name: p.familyKey,
           }});
@@ -2408,7 +2417,7 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
             bordercolor: cColor,
             borderwidth: 1,
             borderpad: 2,
-            font: {{ size: 10, color: isOther ? tokens.muted : tokens.text }},
+            font: {{ size: 11, color: isOther ? tokens.muted : tokens.text }},
             captureevents: false,
             name: p.familyKey,
           }});
@@ -2535,7 +2544,8 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
           id: r.id, name: r.name, creator: r.creator, release_date: r.release_date,
           intelligence_index: r.intelligence_index, cost_per_task: r.cost_per_task,
           blended_price_3_to_1: r.blended_price_3_to_1, output_tps: r.output_tps,
-          ttfat_s: r.ttfat_s, ttft_s: r.ttft_s,
+          ttfat_s: r.ttfat_s, ttft_s: r.ttft_s, e2e_s: r.e2e_s,
+          out_equiv_tokens_k: r.out_equiv_tokens_k, est_task_gen_s: r.est_task_gen_s,
         }})),
         hoverinfo: "none",
         marker: {{
@@ -2943,6 +2953,10 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
             const sEl = document.getElementById("search-filter");
             if (sEl) sEl.value = modelName;
             redraw("search");
+            const costCard = document.getElementById("card-cost");
+            if (costCard && typeof costCard.scrollIntoView === "function") {{
+              costCard.scrollIntoView({{ behavior: "smooth", block: "start" }});
+            }}
           }} else if (action === "hide" && modelName) {{
             hideModelByName(modelName);
           }}
