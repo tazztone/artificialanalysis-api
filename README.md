@@ -43,6 +43,19 @@ python3 build_charts.py
 - **Sortable Comparison Table & CSV Export**: Scrollable filtered model table (paginated at 100 rows with `Show all` expansion) with sortable columns including `E2E`, `Out-Equiv Tok`, and `Est. Gen*` (nulls sorted last), click-to-search model names, per-row `Hide` buttons, and `Export CSV`.
 - **Labels / Theme & Shortcuts**: Choose `Families (auto)` (family-first multi-anchor tethered leader-line labels with creator color borders), `All Pareto`, or `Off` labels, and `Dark` or `Light (AA)` theme (persisted in `localStorage`). Press `/` to focus Search and `Esc` to unpin inspectors.
 
+## Hosting (GitHub Pages)
+
+[`.github/workflows/pages.yml`](.github/workflows/pages.yml) runs offline tests, syncs fresh data, rebuilds `dist/charts.html`, copies it to `dist/index.html` (`chmod 644`), and deploys `dist/` to GitHub Pages without committing `data/` or `dist/`.
+
+1. Add repository secret `AA_API_KEY` under **Settings → Secrets and variables → Actions**.
+2. Set **Settings → Pages → Source** to **GitHub Actions**.
+3. Both `/` and `/charts.html` are served at `https://<owner>.github.io/<repo>/`.
+
+- **Triggers**: weekly schedule (Mondays `06:00 UTC`, `0 6 * * 1`), `push` to `master`, and manual `workflow_dispatch`.
+- **Guards**: runs `test_pipeline.py` before spending API quota, asserts synced `count > 0` before replacing the live site, and sets `timeout-minutes: 5` on each job.
+- **Note**: GitHub pauses scheduled workflows after 60 days without repository commits; re-enable in the Actions tab if paused.
+- **ToS note**: Artificial Analysis Free API terms restrict Free tier data to internal use only; keep that in mind before publishing a public repo/site.
+
 ## Tests
 
 Offline test suite (uses synthetic fixtures, zero API quota):

@@ -1,0 +1,55 @@
+name: Sync and Deploy Pages
+
+on:
+  schedule:
+    - cron: "0 6 * * 1" # Weekly: Mondays 06:00 UTC
+  workflow_dispatch:
+  push:
+    branches: ["master"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: "pages"
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.14"
+      - name: Run offline unit tests
+        run: python3 -m unittest test_pipeline.py -v
+      - name: Sync Artificial Analysis data
+        env:
+          AA_API_KEY: ${{ secrets.AA_API_KEY }}
+        run: |
+          python3 sync.py
+          python3 -c 'import json; d = json.load(open("data/language_models.json")); assert d.get("count", 0) > 0, "empty sync"'
+      - name: Build charts HTML
+        run: |
+          python3 build_charts.py
+          cp dist/charts.html dist/index.html
+          chmod 644 dist/charts.html dist/index.html
+      - uses: actions/upload-pages-artifact@v4
+        with:
+          path: dist
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v5
