@@ -154,8 +154,8 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
   <title>Artificial Analysis Free-Tier Charts (II v{title_ver})</title>
   <script src="{PLOTLY_CDN}"></script>
   <style>
-    :root {{ color-scheme: dark; --bg:#0f172a; --card:#1e293b; --text:#e2e8f0; --muted:#94a3b8; --border:#334155; --accent:#38bdf8; --controls-bg:rgba(15,23,42,0.98); --inspector-bg:rgba(15,23,42,0.48); --btn-bg:#334155; --btn-text:#e2e8f0; }}
-    :root[data-theme="light"] {{ color-scheme: light; --bg:#f8fafc; --card:#ffffff; --text:#0f172a; --muted:#475569; --border:#cbd5e1; --accent:#0284c7; --controls-bg:rgba(248,250,252,0.98); --inspector-bg:#f1f5f9; --btn-bg:#e2e8f0; --btn-text:#0f172a; }}
+    :root {{ color-scheme: dark; --bg:#0f172a; --card:#1e293b; --text:#e2e8f0; --muted:#94a3b8; --border:#334155; --accent:#38bdf8; --accent-soft:rgba(56,189,248,0.12); --warn:#f59e0b; --controls-bg:rgba(15,23,42,0.98); --inspector-bg:rgba(15,23,42,0.48); --btn-bg:#334155; --btn-text:#e2e8f0; }}
+    :root[data-theme="light"] {{ color-scheme: light; --bg:#f8fafc; --card:#ffffff; --text:#0f172a; --muted:#475569; --border:#cbd5e1; --accent:#0284c7; --accent-soft:rgba(2,132,199,0.10); --warn:#b45309; --controls-bg:rgba(248,250,252,0.98); --inspector-bg:#f1f5f9; --btn-bg:#e2e8f0; --btn-text:#0f172a; }}
     * {{ box-sizing: border-box; }}
     body {{ margin:0; font-family: system-ui, -apple-system, sans-serif; background:var(--bg); color:var(--text); }}
     header {{ padding:10px 24px; border-bottom:1px solid var(--border); display:flex; flex-wrap:wrap; gap:10px; align-items:center; justify-content:space-between; }}
@@ -166,7 +166,7 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
     .jump-nav {{ position:sticky; top:0; z-index:10; background:var(--controls-bg); padding:5px 24px; border-bottom:1px solid var(--border); display:flex; flex-wrap:wrap; gap:8px; align-items:center; font-size:0.8rem; }}
     .jump-nav a {{ color:var(--muted); text-decoration:none; padding:3px 9px; border-radius:999px; border:1px solid transparent; transition:color 0.15s, border-color 0.15s, background 0.15s; }}
     .jump-nav a:hover {{ color:var(--text); border-color:var(--border); }}
-    .jump-nav a.is-active {{ color:var(--text); border-color:var(--accent); background:rgba(56,189,248,0.10); }}
+    .jump-nav a.is-active {{ color:var(--text); border-color:var(--accent); background:var(--accent-soft); }}
     .controls {{ background:var(--controls-bg); padding:8px 24px; border-bottom:1px solid var(--border); display:flex; flex-wrap:wrap; gap:8px 16px; align-items:center; font-size:0.84rem; }}
     .controls[hidden] {{ display:none; }}
     .control-group {{ display:flex; flex-wrap:wrap; gap:10px 12px; align-items:center; }}
@@ -174,8 +174,10 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
     .controls label {{ display:flex; align-items:center; gap:6px; }}
     select, input[type="date"], input[type="search"], input[type="text"] {{ background:var(--card); color:var(--text); border:1px solid var(--border); border-radius:6px; padding:4px 8px; }}
     select {{ max-width:195px; }}
-    .btn-sm {{ background:var(--btn-bg); color:var(--btn-text); border:0; border-radius:6px; padding:5px 10px; cursor:pointer; font-size:0.82rem; }}
+    .btn-sm {{ background:var(--btn-bg); color:var(--btn-text); border:1px solid transparent; border-radius:6px; padding:5px 10px; cursor:pointer; font-size:0.82rem; }}
+    .btn-sm:hover:not(:disabled) {{ border-color:var(--accent); filter:brightness(1.08); }}
     .btn-sm:disabled {{ opacity:0.45; cursor:not-allowed; }}
+    a:focus-visible, button:focus-visible, input:focus-visible, select:focus-visible, th[data-sort]:focus-visible {{ outline:2px solid var(--accent); outline-offset:2px; }}
     .active-filters-bar {{ background:var(--bg); padding:8px 24px; border-bottom:1px solid var(--border); display:flex; flex-wrap:wrap; gap:8px; align-items:center; font-size:0.8rem; }}
     .active-filters-bar[hidden] {{ display:none; }}
     .filter-chip {{ display:inline-flex; align-items:center; gap:6px; background:var(--card); color:var(--text); border:1px solid var(--border); border-radius:999px; padding:3px 10px; cursor:pointer; font-size:0.78rem; }}
@@ -183,12 +185,14 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
     .exclusion-panel {{ background:var(--card); border-bottom:1px solid var(--border); padding:12px 24px; display:flex; flex-direction:column; gap:10px; font-size:0.85rem; }}
     .exclusion-panel[hidden] {{ display:none; }}
     .exclusion-row {{ display:flex; flex-wrap:wrap; gap:10px; align-items:center; }}
+    .exclusion-subgroup {{ display:flex; flex-wrap:wrap; gap:8px; align-items:center; }}
+    .exclusion-subgroup--presets {{ padding-left:12px; border-left:1px solid var(--border); }}
     .provider-grid {{ display:flex; flex-wrap:wrap; gap:6px 8px; align-items:center; max-height:180px; overflow-y:auto; width:100%; padding:4px 0; }}
     .provider-pill {{ display:inline-flex; align-items:center; gap:5px; cursor:pointer; background:var(--bg); border:1px solid var(--border); border-radius:999px; padding:2px 9px; font-size:0.78rem; }}
     .provider-pill[hidden] {{ display:none; }}
     .provider-swatch {{ width:8px; height:8px; border-radius:50%; display:inline-block; flex:0 0 auto; }}
     .provider-pill.is-preset-masked {{ opacity:0.38; }}
-    .inline-note {{ font-size:0.78rem; color:#f59e0b; }}
+    .inline-note {{ font-size:0.78rem; color:var(--warn); }}
     main {{ padding:20px 24px; display:grid; grid-template-columns:1fr; gap:20px; max-width:1400px; margin:0 auto; }}
     .card {{ background:var(--card); border:1px solid var(--border); border-radius:10px; padding:14px; scroll-margin-top:46px; }}
     .card-note {{ font-size:0.8rem; color:var(--muted); margin:4px 0 8px; }}
@@ -297,18 +301,18 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
           <option value="est_500_tok_s">Est. 500-tok (s)</option>
         </select>
       </label>
-      <label>
+      <label>Color:
         <select id="color-mode">
-          <option value="speed" selected>Color: Speed (tok/s)</option>
-          <option value="time">Color: Time (selected)</option>
-          <option value="creator">Color: Creator + Family Lines</option>
+          <option value="speed" selected>Speed (tok/s)</option>
+          <option value="time">Time (selected)</option>
+          <option value="creator">Creator + Family Lines</option>
         </select>
       </label>
-      <label>
+      <label>Labels:
         <select id="label-mode">
-          <option value="auto" selected>Labels: Families (auto)</option>
-          <option value="pareto">Labels: All Pareto</option>
-          <option value="off">Labels: Off</option>
+          <option value="auto" selected>Families (auto)</option>
+          <option value="pareto">All Pareto</option>
+          <option value="off">Off</option>
         </select>
       </label>
       <label title="Always show reasoning-effort model lines"><input id="show-family-lines" type="checkbox" /> Model lines</label>
@@ -326,13 +330,17 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
       <div id="provider-checkboxes" class="provider-grid"></div>
     </div>
     <div class="exclusion-row">
-      <label>Hide models:
-        <input id="exclude-models" type="search" placeholder="Hide models (comma-separated)..." />
-      </label>
-      <span id="last-clicked-action"></span>
-      <input id="save-preset-name" type="text" placeholder="Custom preset name..." />
-      <button id="save-preset-btn" type="button" class="btn-sm">Save Preset</button>
-      <button id="delete-preset-btn" type="button" class="btn-sm" disabled>Delete Custom</button>
+      <div class="exclusion-subgroup">
+        <label>Hide models:
+          <input id="exclude-models" type="search" placeholder="Hide models (comma-separated)..." />
+        </label>
+        <span id="last-clicked-action"></span>
+      </div>
+      <div class="exclusion-subgroup exclusion-subgroup--presets">
+        <input id="save-preset-name" type="text" placeholder="Custom preset name..." />
+        <button id="save-preset-btn" type="button" class="btn-sm">Save Preset</button>
+        <button id="delete-preset-btn" type="button" class="btn-sm" disabled>Delete Custom</button>
+      </div>
     </div>
   </section>
   <main>
@@ -443,6 +451,9 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
           sweetSpotRgb: "22, 163, 74",
           sweetSpotAlpha: 0.14,
           sweetSpotText: "rgba(21, 128, 61, 0.85)",
+          barTtft: "#0284c7",
+          barThinking: "#b45309",
+          barCache: "#059669",
           capColorscale: "YlGnBu",
         }};
       }}
@@ -465,6 +476,9 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
         sweetSpotRgb: "34, 197, 94",
         sweetSpotAlpha: 0.16,
         sweetSpotText: "rgba(134, 239, 172, 0.8)",
+        barTtft: "#38bdf8",
+        barThinking: "#f59e0b",
+        barCache: "#34d399",
         capColorscale: "YlGnBu",
       }};
     }}
@@ -607,6 +621,13 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
           fn(...args);
         }}, delayMs);
       }};
+    }}
+
+    function legendTopMargin(itemCount, containerW, hasLegend) {{
+      if (!hasLegend) return 84;
+      const cols = Math.max(1, Math.floor((containerW - 92) / 115));
+      const rows = Math.max(1, Math.ceil(itemCount / cols));
+      return Math.max(98, 76 + rows * 20);
     }}
 
     function baseLayout(tokens) {{
@@ -1994,12 +2015,12 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
       if (yaxisCfg.range) bounds.yRange = yaxisCfg.range;
 
       const legendItemCount = traces.filter(t => t.showlegend !== false).length;
-      const layoutBase = baseLayout(tokens);
-      const marginT = (colorMode === "creator" || showFamilyLines) ? (legendItemCount > 6 ? 116 : 98) : 84;
-      layoutBase.margin = {{ ...layoutBase.margin, t: marginT }};
       const gdEl = typeof document !== "undefined" && typeof document.getElementById === "function" ? document.getElementById(divId) : null;
       const containerW = (gdEl && gdEl.clientWidth > 200) ? gdEl.clientWidth : 1120;
       const containerH = (gdEl && gdEl.clientHeight > 200) ? gdEl.clientHeight : 540;
+      const layoutBase = baseLayout(tokens);
+      const marginT = legendTopMargin(legendItemCount, containerW, colorMode === "creator" || showFamilyLines);
+      layoutBase.margin = {{ ...layoutBase.margin, t: marginT }};
       const estPlotW = Math.max(360, containerW - 64 - (colorMode !== "creator" ? 105 : 28));
       const estPlotH = Math.max(240, containerH - marginT - 56);
 
@@ -2372,12 +2393,12 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
       if (yaxisCfg.range) bounds.yRange = yaxisCfg.range;
 
       const legendItemCount = traces.filter(t => t.showlegend !== false).length;
-      const layoutBase = baseLayout(tokens);
-      const marginT = (colorMode === "creator" || showFamilyLines) ? (legendItemCount > 6 ? 116 : 98) : 84;
-      layoutBase.margin = {{ ...layoutBase.margin, t: marginT }};
       const gdEl = typeof document !== "undefined" && typeof document.getElementById === "function" ? document.getElementById(divId) : null;
       const containerW = (gdEl && gdEl.clientWidth > 200) ? gdEl.clientWidth : 1120;
       const containerH = (gdEl && gdEl.clientHeight > 200) ? gdEl.clientHeight : 540;
+      const layoutBase = baseLayout(tokens);
+      const marginT = legendTopMargin(legendItemCount, containerW, colorMode === "creator" || showFamilyLines);
+      layoutBase.margin = {{ ...layoutBase.margin, t: marginT }};
       const estPlotW = Math.max(360, containerW - 64 - (colorMode !== "creator" ? 105 : 28));
       const estPlotH = Math.max(240, containerH - marginT - 56);
 
@@ -2649,7 +2670,7 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
           name: "TTFT (s)",
           x: waitTop.map(r => r.ttft_s),
           y: waitTop.map(r => waitLabels.get(r)),
-          marker: {{ color: "#38bdf8" }},
+          marker: {{ color: tokens.barTtft }},
           xaxis: "x",
           yaxis: "y",
         }},
@@ -2659,7 +2680,7 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
           name: "Thinking Wait (TTFAT - TTFT, s)",
           x: waitTop.map(r => r.thinking_wait_s),
           y: waitTop.map(r => waitLabels.get(r)),
-          marker: {{ color: "#f59e0b" }},
+          marker: {{ color: tokens.barThinking }},
           xaxis: "x",
           yaxis: "y",
         }},
@@ -2669,7 +2690,7 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
           name: "Cache Discount %",
           x: cacheTop.map(r => r.cache_discount_pct),
           y: cacheTop.map(r => cacheLabels.get(r)),
-          marker: {{ color: "#34d399" }},
+          marker: {{ color: tokens.barCache }},
           xaxis: "x2",
           yaxis: "y2",
         }},
