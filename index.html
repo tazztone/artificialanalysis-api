@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <meta name="description" content="Interactive Pareto frontier dashboard for Artificial Analysis free-tier LLM benchmarks: Intelligence Index, cost per task, wait time, speed, capabilities, and release timeline." />
+  <meta name="description" content="Interactive Pareto frontier dashboard for Artificial Analysis free-tier LLM benchmarks: Intelligence Index, cost per task, cost vs. time, wait time, speed, capabilities, and release timeline." />
   <title>Artificial Analysis Free-Tier Charts (II v?)</title>
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%230f172a'/%3E%3Cpath d='M7 22L13 15L18 18L25 9' fill='none' stroke='%2338bdf8' stroke-width='3' stroke-linecap='round' stroke-linejoin='round'/%3E%3Ccircle cx='25' cy='9' r='2.5' fill='%2322c55e'/%3E%3C/svg%3E" />
   <script src="https://cdn.plot.ly/plotly-2.35.2.min.js"></script>
@@ -27,7 +27,7 @@
   </header>
   <nav class="jump-nav" aria-label="Chart sections">
     <a href="#card-cost">Cost/Task</a>
-    <a href="#card-cost-time">II × Cost × Time</a>
+    <a href="#card-cost-time">Cost vs. Time</a>
     <a href="#card-wait">Wait Time</a>
     <a href="#card-blended">Blended Price</a>
     <a href="#card-capabilities">Capabilities</a>
@@ -151,7 +151,7 @@
       <div id="chart-blended" class="chart"></div>
     </section>
     <section id="card-capabilities" class="card">
-      <div class="card-note">Top 25 models by average capability score across Artificial Analysis's 6 Capability Indexes.</div>
+      <div id="note-capabilities" class="card-note">Top 25 models by average capability score across Artificial Analysis's 6 Capability Indexes.</div>
       <div id="chart-capabilities" class="chart" style="height:620px;"></div>
     </section>
     <section id="card-timeline" class="card">

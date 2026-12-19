@@ -1,5 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
+  computeCapabilitiesHeight,
+  computeLatencyCacheLayout,
   renderCapabilities,
   renderCostTimeChart,
   renderLatencyAndCache,
@@ -146,7 +148,7 @@ describe("renderTradeoff", () => {
 });
 
 describe("renderCostTimeChart", () => {
-  it("highlights 3D Pareto frontier, supports mirror notes, and hides axes when empty", () => {
+  it("plots Cost vs. Time with 2D min-min frontier, II coloring, 3D Pareto rings, and no mirror note", () => {
     const rows = preprocessRows([
       makeModel({ id: "a", name: "Cheap Slow", cost_per_task: 0.2, intelligence_index: 30, e2e_s: 60 }),
       makeModel({ id: "b", name: "Mid Fast", cost_per_task: 1.0, intelligence_index: 45, e2e_s: 5 }),
@@ -154,18 +156,38 @@ describe("renderCostTimeChart", () => {
       makeModel({ id: "d", name: "Smart", cost_per_task: 5.0, intelligence_index: 60, e2e_s: 15 }),
     ]);
     renderCostTimeChart("chart-cost-time", "note-cost-time", rows, "e2e_s", "log", false, {
+      paretoOnly: false,
+      colorMode: "speed",
+    });
+    const frontier = findTrace("chart-cost-time", (t) => t.name === "Cost×Time Frontier")!;
+    expect(frontier.x).toEqual([0.2, 1.0]);
+    expect(frontier.y).toEqual([60, 5]);
+    const main = findTrace("chart-cost-time", (t) => t.name === "Models")!;
+    expect(main.y).toEqual([60, 5, 20, 15]);
+    expect((main.marker as { color: number[] }).color).toEqual([30, 45, 40, 60]);
+    expect(findTrace("chart-cost-time", (t) => String(t.name).includes("3D Pareto"))).toBeDefined();
+    expect((plots["chart-cost-time"].layout.yaxis as { type: string }).type).toBe("log");
+    const anns = plots["chart-cost-time"].layout.annotations as Array<{ text: string; yanchor?: string }>;
+    const sweet = anns.find((a) => a.text === "Sweet Spot")!;
+    expect(sweet.yanchor).toBe("bottom");
+
+    // paretoOnly dims dominated model and hides duplicate 3D ring overlay
+    renderCostTimeChart("chart-cost-time", "note-cost-time", rows, "e2e_s", "log", false, {
       paretoOnly: true,
       colorMode: "speed",
     });
-    const main = findTrace("chart-cost-time", (t) => t.name === "Models")!;
-    expect((main.marker as { opacity: number[] }).opacity).toEqual([1, 1, 0.1, 1]);
+    const focused = findTrace("chart-cost-time", (t) => t.name === "Models")!;
+    expect((focused.marker as { opacity: number[] }).opacity).toEqual([1, 1, 0.1, 1]);
+    expect(findTrace("chart-cost-time", (t) => String(t.name).includes("3D Pareto"))).toBeUndefined();
     expect(document.getElementById("note-cost-time")!.textContent).toContain("3D Pareto");
 
+    // Creator mode plots distinct Cost vs. Time axes with no mirror disclaimer
     renderCostTimeChart("chart-cost-time", "note-cost-time", rows, "e2e_s", "log", false, {
       colorMode: "creator",
     });
-    expect(document.getElementById("note-cost-time")!.textContent).toContain("mirrors Cost/Task");
+    expect(document.getElementById("note-cost-time")!.textContent).not.toContain("mirrors Cost/Task");
 
+    // Empty state hides ticks and grid
     renderCostTimeChart("chart-cost-time", "note-cost-time", [], "e2e_s", "log", false);
     expect((plots["chart-cost-time"].layout.xaxis as { showticklabels: boolean }).showticklabels).toBe(false);
     expect((plots["chart-cost-time"].layout.yaxis as { showgrid: boolean }).showgrid).toBe(false);
@@ -173,16 +195,19 @@ describe("renderCostTimeChart", () => {
 });
 
 describe("renderCapabilities, renderTimeline, and renderLatencyAndCache", () => {
-  it("disambiguates duplicate capability labels and supports empty state", () => {
+  it("disambiguates duplicate capability labels, sizes dynamically, highlights search, and supports empty state", () => {
     const rows = preprocessRows([
       makeModel({ id: "1", name: "Shared", creator: "Alpha", cap_finance: 30 }),
       makeModel({ id: "2", name: "Shared", creator: "Beta", cap_finance: 35 }),
     ]);
-    renderCapabilities(rows, DEFAULT_CAPABILITIES, themeTokens("dark"));
+    renderCapabilities(rows, DEFAULT_CAPABILITIES, themeTokens("dark"), { search: "Beta" });
     const y = plots["chart-capabilities"].traces[0].y as string[];
-    expect(y).toEqual(["Shared (Alpha)", "Shared (Beta)"]);
+    expect(y).toEqual(["Shared (Alpha)", "▸ Shared (Beta)"]);
+    expect(document.getElementById("chart-capabilities")!.style.height).toBe(`${computeCapabilitiesHeight(2)}px`);
+    expect(document.getElementById("note-capabilities")!.textContent).toContain("1 match");
 
     renderCapabilities([], DEFAULT_CAPABILITIES, themeTokens("dark"));
+    expect(document.getElementById("chart-capabilities")!.style.height).toBe("220px");
     expect((plots["chart-capabilities"].layout.annotations as Array<{ text: string }>)[0].text).toBe(
       "No models match current filters",
     );
@@ -201,7 +226,7 @@ describe("renderCapabilities, renderTimeline, and renderLatencyAndCache", () => 
     expect(fA.x).toEqual(fB.x);
   });
 
-  it("sorts latency chart by thinking_wait_s rather than total TTFAT", () => {
+  it("sorts latency chart by thinking_wait_s, adjusts height dynamically, and dims non-matching bars on search", () => {
     const pureTtft = makeModel({
       id: "1",
       name: "Pure TTFT",
@@ -218,9 +243,27 @@ describe("renderCapabilities, renderTimeline, and renderLatencyAndCache", () => 
       price_1m_input: 2,
       cache_discount_pct: 50,
     });
-    renderLatencyAndCache(preprocessRows([pureTtft, thinker]), themeTokens("dark"));
+    const other = makeModel({
+      id: "3",
+      name: "Other Model",
+      ttft_s: 1,
+      ttfat_s: 11,
+      thinking_wait_s: 10,
+      price_1m_input: 2,
+      cache_discount_pct: 40,
+    });
+    renderLatencyAndCache(preprocessRows([pureTtft, thinker, other]), themeTokens("dark"), { search: "Heavy" });
     const thinkTrace = findTrace("chart-latency-cache", (t) => String(t.name).includes("Thinking Wait"))!;
     expect((thinkTrace.y as string[]).at(-1)).toBe("Heavy Thinker");
+    expect((thinkTrace.marker as { opacity: number[] }).opacity).toEqual([0.2, 0.96]);
+    expect(thinkTrace.hovertemplate).toBe("%{text}<extra></extra>");
+    expect(document.getElementById("chart-latency-cache")!.style.height).toBe(
+      `${computeLatencyCacheLayout(2, 2).height}px`,
+    );
+    expect(computeCapabilitiesHeight(0)).toBe(220);
+    expect(computeCapabilitiesHeight(25)).toBe(680);
+    expect(computeLatencyCacheLayout(0, 0).height).toBe(220);
+    expect(computeLatencyCacheLayout(15, 15).height).toBe(860);
   });
 });
 

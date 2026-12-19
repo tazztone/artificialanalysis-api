@@ -89,23 +89,26 @@ export function hoverText(r: ModelRow): string {
 
 export function formatInspectorData(d: ChartDatum | null | undefined, isPinned = false): string {
   if (!d) return "";
-  const parts = [
+  const primary = [
     `<b>${escHtml(d.name)}</b> (${escHtml(d.creator || "n/a")})`,
-    `Released: ${escHtml(d.release_date || "n/a")}`,
-    `II: ${fmt(d.intelligence_index)}`,
+    `II: ${fmtClean(d.intelligence_index)}`,
     `Cost/Task: $${fmt(d.cost_per_task)}`,
-    `Blended 3:1: $${fmt(d.blended_price_3_to_1)}/1M`,
-    `Speed: ${fmt(d.output_tps, " tok/s")}`,
     `E2E: ${formatDuration(d.e2e_s)}`,
+    `Speed: ${fmtClean(d.output_tps, " tok/s")}`,
+  ];
+  const secondary = [
     `TTFAT: ${fmt(d.ttfat_s, "s")} (TTFT ${fmt(d.ttft_s, "s")})`,
+    `Blended 3:1: $${fmt(d.blended_price_3_to_1)}/1M`,
     `Out-Equiv Tok: ${formatTokensK(d.out_equiv_tokens_k)}`,
   ];
   if (d.est_task_gen_s !== null && d.est_task_gen_s !== undefined) {
-    parts.push(`Est. Gen*: ${formatDuration(d.est_task_gen_s)}`);
+    secondary.push(`Est. Gen*: ${formatDuration(d.est_task_gen_s)}`);
   }
+  secondary.push(`Released: ${escHtml(d.release_date || "n/a")}`);
+  const hint = isPinned ? "Pinned · Esc to unpin" : "Click point to pin actions";
   return (
-    parts.join(" · ") +
-    (isPinned ? "<br><i>Pinned · Esc to unpin</i>" : "<br><i>Click to pin actions · Click to hide / filter</i>")
+    `<div class="inspector-line">${primary.join(" · ")}</div>` +
+    `<div class="inspector-line inspector-line--muted">${secondary.join(" · ")} · <i>${hint}</i></div>`
   );
 }
 

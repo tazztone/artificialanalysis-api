@@ -6,9 +6,10 @@ import {
   normCoord,
   paretoFrontier,
   paretoFrontier3D,
+  paretoFrontierMinMin,
   parseEffortVariant,
 } from "./data";
-import { escHtml, hoverText, shortLabel, uniqueLabelMap } from "./format";
+import { escHtml, fmtClean, formatDuration, hoverText, shortLabel, uniqueLabelMap } from "./format";
 import { attachFamilyHover, setInspector } from "./hover";
 import { buildFamilyLabelCandidates, placeFamilyLabels, titleObj } from "./labels";
 import { baseLayout, legendTopMargin, plotChart } from "./plotly";
@@ -51,11 +52,80 @@ function makeCustomData(r: PreprocessedRow): ChartDatum {
   };
 }
 
-function makePointMeta(r: PreprocessedRow, plotX: (row: PreprocessedRow) => number | null): PointMeta {
+export function computeCapabilitiesHeight(rowCount: number): number {
+  if (rowCount <= 0) return 220;
+  return Math.max(280, Math.min(680, 145 + rowCount * 22));
+}
+
+export function computeLatencyCacheLayout(waitCount: number, cacheCount: number): {
+  height: number;
+  topDomain: [number, number];
+  bottomDomain: [number, number];
+} {
+  if (waitCount <= 0 && cacheCount <= 0) {
+    return { height: 220, topDomain: [0.56, 1], bottomDomain: [0, 0.42] };
+  }
+  const topPx = Math.max(120, waitCount * 24 + 54);
+  const botPx = Math.max(120, cacheCount * 24 + 54);
+  const gapPx = 88;
+  const chromePx = 112;
+  const rawTotal = topPx + botPx + gapPx + chromePx;
+  const height = Math.max(340, Math.min(860, rawTotal));
+  const plotPx = Math.max(200, height - chromePx);
+  const totalInner = topPx + botPx + gapPx;
+  const botFrac = (botPx / totalInner) * 0.94;
+  const topFrac = (topPx / totalInner) * 0.94;
+  const gapFrac = Math.max(0.06, 1 - botFrac - topFrac);
+  const bottomEnd = Math.min(0.48, Math.max(0.2, botFrac * (plotPx / Math.max(plotPx, 1))));
+  const topStart = Math.min(0.78, bottomEnd + gapFrac);
+  return {
+    height,
+    bottomDomain: [0, Number(bottomEnd.toFixed(3))],
+    topDomain: [Number(topStart.toFixed(3)), 1],
+  };
+}
+
+function makeColorbarConfig(
+  title: string,
+  isCompact: boolean,
+  extra: Record<string, unknown> = {},
+): Record<string, unknown> {
+  if (isCompact) {
+    return {
+      title: { text: title, side: "bottom" },
+      orientation: "h",
+      x: 0.5,
+      xanchor: "center",
+      y: -0.25,
+      yanchor: "top",
+      len: 0.88,
+      thickness: 10,
+      outlinewidth: 0,
+      ...extra,
+    };
+  }
+  return {
+    title,
+    thickness: 13,
+    outlinewidth: 0,
+    ...extra,
+  };
+}
+
+function readNum(row: PreprocessedRow, key: string): number | null {
+  const v = row[key];
+  return typeof v === "number" && Number.isFinite(v) ? v : null;
+}
+
+function makePointMeta(
+  r: PreprocessedRow,
+  plotX: (row: PreprocessedRow) => number | null,
+  yKey = "intelligence_index",
+): PointMeta {
   const pv = r._pv || parseEffortVariant(r.name);
   return {
     x: plotX(r),
-    y: r.intelligence_index,
+    y: readNum(r, yKey),
     familyKey: r._familyKey || JSON.stringify([r.creator, pv.family]),
     isReasoning: pv.isReasoning,
     rank: pv.rank,
@@ -72,6 +142,7 @@ function appendFamilyLines(
   frontierIdSet: Set<string | null>,
   paretoOnly: boolean,
   colorMode: string,
+  yKey = "intelligence_index",
 ): void {
   const familyGroups = new Map<string, Array<{ row: PreprocessedRow; rank: number; family: string }>>();
   for (const r of candidateRows) {
@@ -108,7 +179,7 @@ function appendFamilyLines(
       }
       for (const it of seg.items) {
         xs.push(plotX(it.row));
-        ys.push(it.row.intelligence_index);
+        ys.push(readNum(it.row, yKey));
       }
     });
     const hasFrontierPt = segs.some((seg) => seg.items.some((it) => frontierIdSet.has(it.row.id)));
@@ -144,6 +215,7 @@ function appendCreatorMarkers(
   frontierIdSet: Set<string | null>,
   paretoOnly: boolean,
   tokens: ThemeTokens,
+  yKey = "intelligence_index",
 ): void {
   const byGroup = new Map<string, PreprocessedRow[]>();
   for (const c of topCreators) byGroup.set(c, []);
@@ -166,7 +238,7 @@ function appendCreatorMarkers(
       legendrank: grp === "Other" ? 30 : 20,
       showlegend: !paretoOnly || hasFrontierPt,
       x: items.map(plotX),
-      y: items.map((r) => r.intelligence_index),
+      y: items.map((r) => readNum(r, yKey)),
       customdata: items.map(makeCustomData),
       text: items.map((r) => r._hoverText ?? hoverText(r)),
       hoverinfo: "none",
@@ -177,7 +249,11 @@ function appendCreatorMarkers(
         line: { width: 1, color: tokens.markerStroke },
       },
     });
-    scatterTraces.push({ traceIdx, baseOpacity: baseOp, points: items.map((r) => makePointMeta(r, plotX)) });
+    scatterTraces.push({
+      traceIdx,
+      baseOpacity: baseOp,
+      points: items.map((r) => makePointMeta(r, plotX, yKey)),
+    });
   }
 }
 
@@ -191,6 +267,7 @@ function appendZeroTrace(
   frontierIdSet: Set<string | null>,
   paretoOnly: boolean,
   tokens: ThemeTokens,
+  yKey = "intelligence_index",
 ): void {
   if (zeroRows.length === 0) return;
   const zOp = pointOpacity(zeroRows);
@@ -201,7 +278,7 @@ function appendZeroTrace(
     name: scale === "log" ? "$0 Models (log floor)" : "$0 Models",
     showlegend: !paretoOnly || zeroRows.some((r) => frontierIdSet.has(r.id)),
     x: zeroRows.map(plotX),
-    y: zeroRows.map((r) => r.intelligence_index),
+    y: zeroRows.map((r) => readNum(r, yKey)),
     customdata: zeroRows.map(makeCustomData),
     text: zeroRows.map((r) => r._hoverText ?? hoverText(r)),
     hoverinfo: "none",
@@ -213,7 +290,11 @@ function appendZeroTrace(
       line: { width: 1, color: tokens.zeroStroke },
     },
   });
-  scatterTraces.push({ traceIdx: zIdx, baseOpacity: zOp, points: zeroRows.map((r) => makePointMeta(r, plotX)) });
+  scatterTraces.push({
+    traceIdx: zIdx,
+    baseOpacity: zOp,
+    points: zeroRows.map((r) => makePointMeta(r, plotX, yKey)),
+  });
 }
 
 function buildFamilyAnnotations(
@@ -230,11 +311,14 @@ function buildFamilyAnnotations(
   tokens: ThemeTokens,
   estPlotW: number,
   estPlotH: number,
+  yKey = "intelligence_index",
+  yLog = false,
 ): { annotations: Array<Record<string, unknown>>; placedLabelFamilies: string[] } {
   const placedLabelFamilies: string[] = [];
   const annotations: Array<Record<string, unknown>> = [];
-  const familyGroups = buildFamilyLabelCandidates(candidateRows, frontierIdSet, search, matches, plotX);
-  const placed = placeFamilyLabels(familyGroups, xKey, "intelligence_index", scale, bounds, candidateRows, {
+  const familyGroups = buildFamilyLabelCandidates(candidateRows, frontierIdSet, search, matches, plotX, yKey);
+  const placed = placeFamilyLabels(familyGroups, xKey, yKey, scale, bounds, candidateRows, {
+    yLog,
     plotW: estPlotW,
     plotH: estPlotH,
     maxLabels: familyGroups.length > 35 ? 28 : 30,
@@ -251,7 +335,7 @@ function buildFamilyAnnotations(
       xref: "x",
       yref: "y",
       x: scale === "log" ? Math.log10(p.anchorX) : p.anchorX,
-      y: p.anchorY,
+      y: yLog ? Math.log10(p.anchorY) : p.anchorY,
       axref: "pixel",
       ayref: "pixel",
       ax: Math.round(p.ax),
@@ -401,6 +485,11 @@ export function renderTradeoff(
     appendFamilyLines(traces, candidateRows, topCreators, famColorMap, plotX, frontierIdSet, paretoOnly, colorMode);
   }
 
+  const gdEl = document.getElementById(divId);
+  const containerW = gdEl && gdEl.clientWidth > 160 ? gdEl.clientWidth : 1120;
+  const containerH = gdEl && gdEl.clientHeight > 160 ? gdEl.clientHeight : 540;
+  const isCompact = containerW <= 640;
+
   if (colorMode === "creator") {
     appendCreatorMarkers(
       traces,
@@ -444,27 +533,26 @@ export function renderTradeoff(
       mode: "markers",
       name: "Models",
       legendrank: 10,
-      x: coloredRows.map((r) => r[xKey]),
+      x: coloredRows.map(plotX),
       y: coloredRows.map((r) => r.intelligence_index),
       customdata: coloredRows.map(makeCustomData),
       text: coloredRows.map((r) => r._hoverText ?? hoverText(r)),
       hoverinfo: "none",
       marker: {
-        size: 10,
+        size: isCompact ? 9 : 10,
         opacity: cOp,
         color: logVals,
         colorscale: tokens.plasma,
         reversescale: true,
         ...(logBounds ? { cauto: false, cmin: logBounds.cmin, cmax: logBounds.cmax } : {}),
         showscale: coloredRows.length > 0,
-        colorbar: {
-          title: cTitle,
-          thickness: 13,
-          outlinewidth: 0,
-          ...(cbTicks.tickvals.length > 0
+        colorbar: makeColorbarConfig(
+          cTitle,
+          isCompact,
+          cbTicks.tickvals.length > 0
             ? { tickvals: cbTicks.tickvals.map(Math.log10), ticktext: cbTicks.ticktext }
-            : {}),
-        },
+            : {},
+        ),
         line: { width: 1, color: tokens.markerStroke },
       },
     });
@@ -477,13 +565,13 @@ export function renderTradeoff(
         mode: "markers",
         name: isLogCostColor ? "No cost data" : "No time data",
         showlegend: !paretoOnly || missingColorRows.some((r) => frontierIdSet.has(r.id)),
-        x: missingColorRows.map((r) => r[xKey]),
+        x: missingColorRows.map(plotX),
         y: missingColorRows.map((r) => r.intelligence_index),
         customdata: missingColorRows.map(makeCustomData),
         text: missingColorRows.map((r) => r._hoverText ?? hoverText(r)),
         hoverinfo: "none",
         marker: {
-          size: 10,
+          size: isCompact ? 9 : 10,
           symbol: "circle-open",
           color: tokens.noSpeed,
           opacity: msOp,
@@ -506,19 +594,19 @@ export function renderTradeoff(
       mode: "markers",
       name: "Models",
       legendrank: 10,
-      x: speedRows.map((r) => r[xKey]),
+      x: speedRows.map(plotX),
       y: speedRows.map((r) => r.intelligence_index),
       customdata: speedRows.map(makeCustomData),
       text: speedRows.map((r) => r._hoverText ?? hoverText(r)),
       hoverinfo: "none",
       marker: {
-        size: 10,
+        size: isCompact ? 9 : 10,
         opacity: speedOp,
         color: speedRows.map((r) => r.output_tps),
         colorscale: tokens.plasma,
         ...(speedBounds ? { cauto: false, cmin: speedBounds.cmin, cmax: speedBounds.cmax } : {}),
         showscale: speedRows.length > 0,
-        colorbar: { title: speedBounds ? "tok/s (p5–p95)" : "tok/s", thickness: 13, outlinewidth: 0 },
+        colorbar: makeColorbarConfig(speedBounds ? "tok/s (p5–p95)" : "tok/s", isCompact),
         line: { width: 1, color: tokens.markerStroke },
       },
     });
@@ -531,13 +619,13 @@ export function renderTradeoff(
         mode: "markers",
         name: "No speed data",
         showlegend: !paretoOnly || noSpeedRows.some((r) => frontierIdSet.has(r.id)),
-        x: noSpeedRows.map((r) => r[xKey]),
+        x: noSpeedRows.map(plotX),
         y: noSpeedRows.map((r) => r.intelligence_index),
         customdata: noSpeedRows.map(makeCustomData),
         text: noSpeedRows.map((r) => r._hoverText ?? hoverText(r)),
         hoverinfo: "none",
         marker: {
-          size: 10,
+          size: isCompact ? 9 : 10,
           symbol: "circle-open",
           color: tokens.noSpeed,
           opacity: nsOp,
@@ -583,14 +671,15 @@ export function renderTradeoff(
   if (yaxisCfg.range) bounds.yRange = yaxisCfg.range as [number, number];
 
   const legendItemCount = traces.filter((t) => t.showlegend !== false).length;
-  const gdEl = document.getElementById(divId);
-  const containerW = gdEl && gdEl.clientWidth > 200 ? gdEl.clientWidth : 1120;
-  const containerH = gdEl && gdEl.clientHeight > 200 ? gdEl.clientHeight : 540;
   const layoutBase = baseLayout(tokens);
   const marginT = legendTopMargin(legendItemCount, containerW, colorMode === "creator" || showFamilyLines);
-  layoutBase.margin = { ...layoutBase.margin, t: marginT };
-  const estPlotW = Math.max(360, containerW - 64 - (colorMode !== "creator" ? 105 : 28));
-  const estPlotH = Math.max(240, containerH - marginT - 56);
+  const marginB = isCompact && colorMode !== "creator" ? 112 : 56;
+  const marginR = isCompact ? 16 : 28;
+  const marginL = isCompact ? 50 : 64;
+  layoutBase.margin = { l: marginL, r: marginR, t: marginT, b: marginB };
+  layoutBase.hoverdistance = isCompact ? 22 : 14;
+  const estPlotW = Math.max(200, containerW - marginL - (!isCompact && colorMode !== "creator" ? 105 : marginR));
+  const estPlotH = Math.max(200, containerH - marginT - marginB);
 
   let annotations: Array<Record<string, unknown>> = [];
   let placedLabelFamilies: string[] = [];
@@ -712,6 +801,7 @@ export function renderCostTimeChart(
   const colorMode = opts.colorMode || "speed";
   const paretoOnly = Boolean(opts.paretoOnly);
   const tokens = opts.tokens || themeTokens("dark");
+  const isLog = scale === "log";
   const matches = (r: PreprocessedRow) =>
     !search ||
     (r._nameLc ?? r.name.toLowerCase()).includes(search) ||
@@ -733,9 +823,11 @@ export function renderCostTimeChart(
   const zeroRows = includeZero ? withMetrics.filter((r) => r.cost_per_task === 0) : [];
   const candidateRows = includeZero ? withMetrics : posRows;
 
-  const frontier2D = paretoFrontier(candidateRows, "cost_per_task", "intelligence_index");
+  const frontier2D = paretoFrontierMinMin(candidateRows, "cost_per_task", timeKey);
+  const frontier2DIdSet = new Set(frontier2D.map((r) => r.id));
   const frontier3D = paretoFrontier3D(candidateRows, "cost_per_task", timeKey, "intelligence_index");
   const frontier3DIdSet = new Set(frontier3D.map((r) => r.id));
+  const focusIdSet = paretoOnly ? frontier3DIdSet : frontier2DIdSet;
   const pointOpacity = (list: PreprocessedRow[]) =>
     paretoOnly
       ? list.map((r) => (frontier3DIdSet.has(r.id) && matches(r) ? 1.0 : 0.1))
@@ -746,15 +838,17 @@ export function renderCostTimeChart(
   const logFloor =
     posRows.length > 0 ? Math.min(...posRows.map((r) => r.cost_per_task as number)) * 0.35 : 0.0001;
   const plotX = (r: PreprocessedRow) =>
-    scale === "log" && r.cost_per_task === 0 ? logFloor : r.cost_per_task;
+    isLog && r.cost_per_task === 0 ? logFloor : r.cost_per_task;
 
   const plottedXs = candidateRows
     .map(plotX)
-    .filter((v): v is number => v !== null && v !== undefined && (scale !== "log" || v > 0));
-  const plottedYs = candidateRows.map((r) => r.intelligence_index as number);
+    .filter((v): v is number => v !== null && v !== undefined && (!isLog || v > 0));
+  const plottedYs = candidateRows
+    .map((r) => readNum(r, timeKey))
+    .filter((v): v is number => v !== null && (!isLog || v > 0));
   const xMinPlot = plottedXs.length ? Math.min(...plottedXs) : 0.01;
   const xMaxPlot = plottedXs.length ? Math.max(...plottedXs) : 1;
-  const yMinPlot = plottedYs.length ? Math.min(...plottedYs) : 0;
+  const yMinPlot = plottedYs.length ? Math.min(...plottedYs) : 0.1;
   const yMaxPlot = plottedYs.length ? Math.max(...plottedYs) : 100;
   const bounds: Bounds = { xMin: xMinPlot, xMax: xMaxPlot, yMin: yMinPlot, yMax: yMaxPlot, plotX };
 
@@ -764,23 +858,22 @@ export function renderCostTimeChart(
     if (noteEl) {
       const caveat =
         timeKey === "est_task_gen_s" ? " · Output-equiv upper bound; excludes $0 models." : "";
-      const mirrorNote =
-        colorMode === "creator"
-          ? "Note: mirrors Cost/Task above in Creator color mode — switch Color to Speed to compare. · "
-          : colorMode === "time"
-            ? "Note: mirrors Cost/Task above in Time color mode — switch Color to Speed to compare. · "
-            : "";
       if (paretoOnly) {
-        noteEl.textContent = `${mirrorNote}Showing ${frontier3D.length} 3D Pareto models (of ${candidateRows.length} scored; ${frontier2D.length} on 2D II×Cost frontier).${caveat}`;
+        noteEl.textContent = `Showing ${frontier3D.length} 3D Pareto models (of ${candidateRows.length} scored; ${frontier2D.length} on 2D Cost×Time frontier).${caveat}`;
       } else {
         const countDesc =
-          zeroRows.length > 0 && scale === "log"
+          zeroRows.length > 0 && isLog
             ? `${posRows.length} paid + ${zeroRows.length} $0 models (plotted at left-edge log floor)`
             : `${candidateRows.length} models plotted`;
-        noteEl.textContent = `${mirrorNote}${countDesc}; ${frontier2D.length} on II×Cost frontier (${frontier3D.length} on 3D II×Cost×Time Pareto).${caveat}`;
+        noteEl.textContent = `${countDesc}; ${frontier2D.length} on Cost×Time frontier (${frontier3D.length} on 3D II×Cost×Time Pareto). Lower-left is cheaper & faster.${caveat}`;
       }
     }
   }
+
+  const gdEl = document.getElementById(divId);
+  const containerW = gdEl && gdEl.clientWidth > 160 ? gdEl.clientWidth : 1120;
+  const containerH = gdEl && gdEl.clientHeight > 160 ? gdEl.clientHeight : 540;
+  const isCompact = containerW <= 640;
 
   const traces: PlotlyTrace[] = [];
   const scatterTraces: ScatterTraceHoverMeta[] = [];
@@ -789,14 +882,14 @@ export function renderCostTimeChart(
   traces.push({
     type: "scatter",
     mode: isParetoLabeled ? "lines+text" : "lines",
-    name: "Pareto Frontier",
+    name: "Cost×Time Frontier",
     legendrank: 100,
     x: frontier2D.map(plotX),
-    y: frontier2D.map((r) => r.intelligence_index),
+    y: frontier2D.map((r) => readNum(r, timeKey)),
     text: isParetoLabeled ? frontier2D.map((r) => shortLabel(r.name)) : undefined,
     textposition: isParetoLabeled
       ? frontier2D.map((r, i) =>
-          edgeTextPos(normCoord(plotX(r) ?? 0, xMinPlot, xMaxPlot, scale === "log"), i),
+          edgeTextPos(normCoord(plotX(r) ?? 0, xMinPlot, xMaxPlot, isLog), i),
         )
       : undefined,
     textfont: isParetoLabeled ? { size: 10, color: tokens.paretoLabel } : undefined,
@@ -808,7 +901,17 @@ export function renderCostTimeChart(
   const topCreators = selectTopCreators(candidateRows, 9);
   const famColorMap = creatorColorMap(topCreators, tokens);
   if (showFamilyLines || colorMode === "creator") {
-    appendFamilyLines(traces, candidateRows, topCreators, famColorMap, plotX, frontier3DIdSet, paretoOnly, colorMode);
+    appendFamilyLines(
+      traces,
+      candidateRows,
+      topCreators,
+      famColorMap,
+      plotX,
+      focusIdSet,
+      paretoOnly,
+      colorMode,
+      timeKey,
+    );
   }
 
   if (colorMode === "creator") {
@@ -820,19 +923,13 @@ export function renderCostTimeChart(
       famColorMap,
       plotX,
       pointOpacity,
-      frontier3DIdSet,
+      focusIdSet,
       paretoOnly,
       tokens,
+      timeKey,
     );
   } else {
-    const logVals = posRows.map((r) => Math.log10(r[timeKey] as number));
-    const logBounds = computeSpeedBounds(logVals);
-    const cMinLog = logBounds ? logBounds.cmin : logVals.length ? Math.min(...logVals) : 0;
-    const cMaxLog = logBounds ? logBounds.cmax : logVals.length ? Math.max(...logVals) : 1;
-    const cbTicks =
-      posRows.length > 0 && cMaxLog >= cMinLog
-        ? buildLogTicks(10 ** cMinLog, 10 ** cMaxLog, false)
-        : { tickvals: [], ticktext: [] };
+    const iiVals = posRows.map((r) => r.intelligence_index as number);
     const paidOp = pointOpacity(posRows);
     const paidIdx = traces.length;
     traces.push({
@@ -840,36 +937,60 @@ export function renderCostTimeChart(
       mode: "markers",
       name: "Models",
       legendrank: 10,
-      x: posRows.map((r) => r.cost_per_task),
-      y: posRows.map((r) => r.intelligence_index),
+      x: posRows.map(plotX),
+      y: posRows.map((r) => readNum(r, timeKey)),
       customdata: posRows.map(makeCustomData),
       text: posRows.map((r) => r._hoverText ?? hoverText(r)),
       hoverinfo: "none",
       marker: {
-        size: 10,
+        size: isCompact ? 9 : 10,
         opacity: paidOp,
-        color: logVals,
+        color: iiVals,
         colorscale: tokens.plasma,
-        reversescale: true,
-        ...(logBounds ? { cauto: false, cmin: logBounds.cmin, cmax: logBounds.cmax } : {}),
         showscale: posRows.length > 0,
-        colorbar: {
-          title: waitMeta.short,
-          thickness: 13,
-          outlinewidth: 0,
-          ...(cbTicks.tickvals.length > 0
-            ? { tickvals: cbTicks.tickvals.map(Math.log10), ticktext: cbTicks.ticktext }
-            : {}),
-        },
+        colorbar: makeColorbarConfig("Intelligence Index", isCompact),
         line: { width: 1, color: tokens.markerStroke },
       },
     });
-    scatterTraces.push({ traceIdx: paidIdx, baseOpacity: paidOp, points: posRows.map((r) => makePointMeta(r, plotX)) });
-    appendZeroTrace(traces, scatterTraces, zeroRows, scale, plotX, pointOpacity, frontier3DIdSet, paretoOnly, tokens);
+    scatterTraces.push({
+      traceIdx: paidIdx,
+      baseOpacity: paidOp,
+      points: posRows.map((r) => makePointMeta(r, plotX, timeKey)),
+    });
+    appendZeroTrace(
+      traces,
+      scatterTraces,
+      zeroRows,
+      scale,
+      plotX,
+      pointOpacity,
+      focusIdSet,
+      paretoOnly,
+      tokens,
+      timeKey,
+    );
+  }
+
+  if (frontier3D.length > 0 && !paretoOnly) {
+    traces.push({
+      type: "scatter",
+      mode: "markers",
+      name: "3D Pareto (II×Cost×Time)",
+      legendrank: 90,
+      x: frontier3D.map(plotX),
+      y: frontier3D.map((r) => readNum(r, timeKey)),
+      hoverinfo: "skip",
+      marker: {
+        size: isCompact ? 13 : 15,
+        symbol: "circle-open",
+        color: tokens.paretoLabel,
+        line: { width: 1.5, color: tokens.paretoLabel },
+      },
+    });
   }
 
   const xaxisCfg: Record<string, unknown> = { title: "Cost per Task (USD)", type: scale, gridcolor: tokens.grid };
-  if (scale === "log" && plottedXs.length > 0) {
+  if (isLog && plottedXs.length > 0) {
     const posMinPlot =
       posRows.length > 0 ? Math.min(...posRows.map((r) => r.cost_per_task as number)) : xMinPlot;
     const ticks = buildLogTicks(zeroRows.length > 0 ? posMinPlot : xMinPlot, xMaxPlot, true);
@@ -885,29 +1006,38 @@ export function renderCostTimeChart(
       xaxisCfg.ticktext = ticks.ticktext;
     }
     xaxisCfg.range = [Math.log10(xMinPlot) - 0.08, Math.log10(xMaxPlot) + 0.14];
-  } else if (scale === "linear" && plottedXs.length > 0) {
+  } else if (!isLog && plottedXs.length > 0) {
     const span = xMaxPlot - xMinPlot;
     xaxisCfg.range =
       span > 0 ? [xMinPlot - 0.05 * span, xMaxPlot * 1.15] : [xMinPlot - 0.1, xMaxPlot * 1.15 + 0.1];
   }
 
-  const yaxisCfg: Record<string, unknown> = { title: "Intelligence Index", gridcolor: tokens.grid };
-  if (plottedYs.length > 0) {
-    const ySpan = Math.max(1, yMaxPlot - yMinPlot);
-    yaxisCfg.range = [yMinPlot - 0.06 * ySpan, yMaxPlot + 0.08 * ySpan];
+  const yaxisCfg: Record<string, unknown> = { title: waitMeta.label, type: scale, gridcolor: tokens.grid };
+  if (isLog && plottedYs.length > 0) {
+    const yTicks = buildLogTicks(yMinPlot, yMaxPlot, false);
+    if (yTicks.tickvals.length > 0) {
+      yaxisCfg.tickmode = "array";
+      yaxisCfg.tickvals = yTicks.tickvals;
+      yaxisCfg.ticktext = yTicks.ticktext;
+    }
+    yaxisCfg.range = [Math.log10(yMinPlot) - 0.08, Math.log10(yMaxPlot) + 0.12];
+  } else if (!isLog && plottedYs.length > 0) {
+    const ySpan = Math.max(0.5, yMaxPlot - yMinPlot);
+    yaxisCfg.range = [Math.max(0, yMinPlot - 0.06 * ySpan), yMaxPlot + 0.08 * ySpan];
   }
   if (xaxisCfg.range) bounds.xRange = xaxisCfg.range as [number, number];
   if (yaxisCfg.range) bounds.yRange = yaxisCfg.range as [number, number];
 
   const legendItemCount = traces.filter((t) => t.showlegend !== false).length;
-  const gdEl = document.getElementById(divId);
-  const containerW = gdEl && gdEl.clientWidth > 200 ? gdEl.clientWidth : 1120;
-  const containerH = gdEl && gdEl.clientHeight > 200 ? gdEl.clientHeight : 540;
   const layoutBase = baseLayout(tokens);
-  const marginT = legendTopMargin(legendItemCount, containerW, colorMode === "creator" || showFamilyLines);
-  layoutBase.margin = { ...layoutBase.margin, t: marginT };
-  const estPlotW = Math.max(360, containerW - 64 - (colorMode !== "creator" ? 105 : 28));
-  const estPlotH = Math.max(240, containerH - marginT - 56);
+  const marginT = legendTopMargin(legendItemCount, containerW, true);
+  const marginB = isCompact && colorMode !== "creator" ? 112 : 56;
+  const marginR = isCompact ? 16 : 28;
+  const marginL = isCompact ? 50 : 64;
+  layoutBase.margin = { l: marginL, r: marginR, t: marginT, b: marginB };
+  layoutBase.hoverdistance = isCompact ? 22 : 14;
+  const estPlotW = Math.max(200, containerW - marginL - (!isCompact && colorMode !== "creator" ? 105 : marginR));
+  const estPlotH = Math.max(200, containerH - marginT - marginB);
 
   let annotations: Array<Record<string, unknown>> = [];
   let placedLabelFamilies: string[] = [];
@@ -917,7 +1047,7 @@ export function renderCostTimeChart(
       "cost_per_task",
       scale,
       bounds,
-      frontier3DIdSet,
+      focusIdSet,
       search,
       matches,
       plotX,
@@ -926,13 +1056,15 @@ export function renderCostTimeChart(
       tokens,
       estPlotW,
       estPlotH,
+      timeKey,
+      isLog,
     );
     annotations = built.annotations;
     placedLabelFamilies = built.placedLabelFamilies;
   }
 
   const ctShapes: Array<Record<string, unknown>> = [];
-  const hasZeroSep = scale === "log" && zeroRows.length > 0 && posRows.length > 0;
+  const hasZeroSep = isLog && zeroRows.length > 0 && posRows.length > 0;
   if (hasZeroSep) {
     const posMinLog = Math.log10(Math.min(...posRows.map((r) => r.cost_per_task as number)));
     const sepX = 10 ** ((Math.log10(logFloor) + posMinLog) / 2);
@@ -948,15 +1080,15 @@ export function renderCostTimeChart(
       line: { color: tokens.border, width: 1, dash: "dot" },
     });
   }
-  const images = candidateRows.length >= 4 ? buildSweetSpotImages(tokens, "top-left") : [];
+  const images = candidateRows.length >= 4 ? buildSweetSpotImages(tokens, "bottom-left") : [];
   if (candidateRows.length >= 4) {
     annotations.push({
       xref: "paper",
       yref: "paper",
       x: 0.012,
-      y: 0.975,
+      y: 0.025,
       xanchor: "left",
-      yanchor: "top",
+      yanchor: "bottom",
       text: "Sweet Spot",
       showarrow: false,
       bgcolor: hasZeroSep
@@ -997,7 +1129,7 @@ export function renderCostTimeChart(
     haloColor: tokens.plotBg,
     labelFamilies: placedLabelFamilies,
   };
-  const chartTitle = `Intelligence Index vs. Cost per Task vs. ${colorMode === "creator" ? "Creator" : waitMeta.title}`;
+  const chartTitle = `Cost per Task vs. ${waitMeta.title} vs. ${colorMode === "creator" ? "Creator" : "Intelligence Index"}`;
   plotChart(
     divId,
     traces,
@@ -1020,7 +1152,13 @@ export function renderCapabilities(
   rows: PreprocessedRow[],
   capabilities: CapabilityMeta[],
   tokens: ThemeTokens,
+  opts: { search?: string } = {},
 ): void {
+  const search = (opts.search || "").trim().toLowerCase();
+  const matches = (r: PreprocessedRow) =>
+    !search ||
+    (r._nameLc ?? r.name.toLowerCase()).includes(search) ||
+    (r._creatorLc ?? r.creator.toLowerCase()).includes(search);
   const scored = rows
     .map((r) => {
       const vals = capabilities
@@ -1036,7 +1174,36 @@ export function renderCapabilities(
     .sort((a, b) => b.avg - a.avg)
     .slice(0, 25)
     .reverse();
+
+  const el = document.getElementById("chart-capabilities");
+  const nextHeight = computeCapabilitiesHeight(scored.length);
+  if (el) el.style.height = `${nextHeight}px`;
+  const containerW = el && el.clientWidth > 160 ? el.clientWidth : 1120;
+  const isCompact = containerW <= 640;
+
   const capLabels = uniqueLabelMap(scored.map((s) => s.row));
+  const yLabels = scored.map((s) => {
+    const base = capLabels.get(s.row) || s.row.name;
+    return search && matches(s.row) ? `▸ ${base}` : base;
+  });
+  const capMatchCount = search ? scored.filter((s) => matches(s.row)).length : 0;
+  const noteEl = document.getElementById("note-capabilities");
+  if (noteEl) {
+    const baseNote =
+      scored.length === 0
+        ? "No capability index scores available for the current filters."
+        : `Top ${scored.length} models by average score across Artificial Analysis's 6 Capability Indexes.`;
+    noteEl.textContent = search
+      ? `${baseNote} (${capMatchCount} match${capMatchCount === 1 ? "" : "es"} marked with ▸.)`
+      : baseNote;
+  }
+
+  const hoverGrid = scored.map((s) =>
+    capabilities.map((c) => {
+      const v = s.row[c.key] as number | null | undefined;
+      return `<b>${escHtml(s.row.name)}</b> (${escHtml(s.row.creator)})<br>${escHtml(c.label)}: ${fmtClean(v)}`;
+    }),
+  );
   const capAnnotations = scored.length === 0 ? [emptyStateAnnotation(tokens)] : [];
   plotChart(
     "chart-capabilities",
@@ -1044,17 +1211,30 @@ export function renderCapabilities(
       {
         type: "heatmap",
         x: capabilities.map((c) => c.label),
-        y: scored.map((s) => capLabels.get(s.row)),
+        y: yLabels,
         z: scored.map((s) => capabilities.map((c) => s.row[c.key])),
+        text: hoverGrid,
+        hovertemplate: "%{text}<extra></extra>",
         colorscale: tokens.capColorscale,
+        colorbar: makeColorbarConfig("Score", isCompact),
         hoverongaps: false,
       },
     ],
     {
       ...baseLayout(tokens),
-      title: titleObj("6-Domain Capability Indexes (Top 25 Models)"),
-      margin: { l: 24, r: 28, t: 84, b: 80 },
+      title: titleObj(
+        scored.length > 0 && scored.length < 25
+          ? `6-Domain Capability Indexes (Top ${scored.length} Models)`
+          : "6-Domain Capability Indexes (Top 25 Models)",
+      ),
+      margin: {
+        l: isCompact ? 16 : 24,
+        r: isCompact ? 16 : 28,
+        t: 80,
+        b: isCompact ? 124 : 80,
+      },
       yaxis: { automargin: true },
+      xaxis: { tickangle: isCompact ? -35 : 0 },
       annotations: capAnnotations,
     },
     { responsive: true },
@@ -1150,8 +1330,17 @@ export function renderTimeline(
     line: { shape: "hv", color: tokens.paretoLine, width: 2 },
     hoverinfo: "skip",
   });
+  const tlEl = document.getElementById("chart-timeline");
+  const tlContainerW = tlEl && tlEl.clientWidth > 160 ? tlEl.clientWidth : 1120;
+  const tlIsCompact = tlContainerW <= 640;
   const timelineLayout = baseLayout(tokens);
-  timelineLayout.margin = { ...timelineLayout.margin, t: 96 };
+  timelineLayout.margin = {
+    l: tlIsCompact ? 50 : 64,
+    r: tlIsCompact ? 16 : 28,
+    t: legendTopMargin(traces.filter((t) => t.showlegend !== false).length, tlContainerW, showCreatorLegend),
+    b: 56,
+  };
+  timelineLayout.hoverdistance = tlIsCompact ? 22 : 14;
   const tlAnnotations = valid.length === 0 ? [emptyStateAnnotation(tokens)] : [];
   const dateSpanDays =
     valid.length >= 2
@@ -1201,7 +1390,16 @@ export function renderTimeline(
   }
 }
 
-export function renderLatencyAndCache(rows: PreprocessedRow[], tokens: ThemeTokens): void {
+export function renderLatencyAndCache(
+  rows: PreprocessedRow[],
+  tokens: ThemeTokens,
+  opts: { search?: string } = {},
+): void {
+  const search = (opts.search || "").trim().toLowerCase();
+  const matches = (r: PreprocessedRow) =>
+    !search ||
+    (r._nameLc ?? r.name.toLowerCase()).includes(search) ||
+    (r._creatorLc ?? r.creator.toLowerCase()).includes(search);
   const waitTop = rows
     .filter(
       (r) =>
@@ -1225,8 +1423,17 @@ export function renderLatencyAndCache(rows: PreprocessedRow[], tokens: ThemeToke
     .sort((a, b) => (b.cache_discount_pct ?? 0) - (a.cache_discount_pct ?? 0))
     .slice(0, 15)
     .reverse();
+
+  const lcEl = document.getElementById("chart-latency-cache");
+  const lcDims = computeLatencyCacheLayout(waitTop.length, cacheTop.length);
+  if (lcEl) lcEl.style.height = `${lcDims.height}px`;
+  const lcContainerW = lcEl && lcEl.clientWidth > 160 ? lcEl.clientWidth : 1120;
+  const lcIsCompact = lcContainerW <= 640;
+
   const waitLabels = uniqueLabelMap(waitTop);
   const cacheLabels = uniqueLabelMap(cacheTop);
+  const barOpacity = (list: PreprocessedRow[]) =>
+    search ? list.map((r) => (matches(r) ? 0.96 : 0.2)) : 0.92;
   const traces: PlotlyTrace[] = [
     {
       type: "bar",
@@ -1234,7 +1441,11 @@ export function renderLatencyAndCache(rows: PreprocessedRow[], tokens: ThemeToke
       name: "TTFT (s)",
       x: waitTop.map((r) => r.ttft_s),
       y: waitTop.map((r) => waitLabels.get(r)),
-      marker: { color: tokens.barTtft },
+      text: waitTop.map(
+        (r) => `<b>${escHtml(r.name)}</b> (${escHtml(r.creator)})<br>TTFT: ${formatDuration(r.ttft_s)}`,
+      ),
+      hovertemplate: "%{text}<extra></extra>",
+      marker: { color: tokens.barTtft, opacity: barOpacity(waitTop) },
       xaxis: "x",
       yaxis: "y",
     },
@@ -1244,7 +1455,12 @@ export function renderLatencyAndCache(rows: PreprocessedRow[], tokens: ThemeToke
       name: "Thinking Wait (TTFAT - TTFT, s)",
       x: waitTop.map((r) => r.thinking_wait_s),
       y: waitTop.map((r) => waitLabels.get(r)),
-      marker: { color: tokens.barThinking },
+      text: waitTop.map(
+        (r) =>
+          `<b>${escHtml(r.name)}</b> (${escHtml(r.creator)})<br>Thinking wait: ${formatDuration(r.thinking_wait_s)} (TTFAT: ${formatDuration(r.ttfat_s)})`,
+      ),
+      hovertemplate: "%{text}<extra></extra>",
+      marker: { color: tokens.barThinking, opacity: barOpacity(waitTop) },
       xaxis: "x",
       yaxis: "y",
     },
@@ -1254,7 +1470,12 @@ export function renderLatencyAndCache(rows: PreprocessedRow[], tokens: ThemeToke
       name: "Cache Discount %",
       x: cacheTop.map((r) => r.cache_discount_pct),
       y: cacheTop.map((r) => cacheLabels.get(r)),
-      marker: { color: tokens.barCache },
+      text: cacheTop.map(
+        (r) =>
+          `<b>${escHtml(r.name)}</b> (${escHtml(r.creator)})<br>Cache discount: ${Number(r.cache_discount_pct).toFixed(1)}%`,
+      ),
+      hovertemplate: "%{text}<extra></extra>",
+      marker: { color: tokens.barCache, opacity: barOpacity(cacheTop) },
       xaxis: "x2",
       yaxis: "y2",
     },
@@ -1288,11 +1509,11 @@ export function renderLatencyAndCache(rows: PreprocessedRow[], tokens: ThemeToke
       ...baseLayout(tokens),
       barmode: "stack",
       title: titleObj(`Thinking Wait Breakdown (${waitTitlePart}) & Prompt-Cache Discount %`),
-      margin: { l: 24, r: 28, t: 88, b: 52 },
+      margin: { l: lcIsCompact ? 16 : 24, r: lcIsCompact ? 16 : 28, t: lcIsCompact ? 104 : 88, b: 52 },
       xaxis: { domain: [0, 1], anchor: "y", title: "Seconds", gridcolor: tokens.grid },
-      yaxis: { domain: [0.56, 1], anchor: "x", automargin: true },
+      yaxis: { domain: lcDims.topDomain, anchor: "x", automargin: true },
       xaxis2: { domain: [0, 1], anchor: "y2", title: "Cache Discount (%)", gridcolor: tokens.grid },
-      yaxis2: { domain: [0, 0.42], anchor: "x2", automargin: true },
+      yaxis2: { domain: lcDims.bottomDomain, anchor: "x2", automargin: true },
       legend: { orientation: "h", x: 0, y: 1.02, xanchor: "left", yanchor: "bottom" },
       annotations: lcAnnotations,
     },

@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { pinnedByChart } from "../src/hover";
 import { init } from "../src/main";
 import type { PlotlyGraphDiv } from "../src/types";
@@ -146,5 +146,99 @@ describe("dashboard init and interactive flows", () => {
     clearPlotlySpy();
     init(makePayload(sampleRows()));
     expect(document.getElementById("chart-cost")!.innerHTML).toContain("cdn.plot.ly");
+  });
+
+  it("filters comparison table with live search, shows empty state, and supports Clear search", () => {
+    vi.useFakeTimers();
+    try {
+      const rows = [
+        makeModel({ id: "1", name: "GPT-5 (High)", creator: "OpenAI", intelligence_index: 60 }),
+        makeModel({ id: "2", name: "Claude (Medium)", creator: "Anthropic", intelligence_index: 58 }),
+      ];
+      init(makePayload(rows));
+      const searchInput = document.getElementById("search-filter") as HTMLInputElement;
+      const tbody = document.getElementById("model-table-body")!;
+      const tableCount = document.getElementById("table-count")!;
+
+      searchInput.value = "Claude";
+      searchInput.dispatchEvent(new Event("input"));
+      vi.advanceTimersByTime(160);
+      expect(tbody.querySelectorAll("tr")).toHaveLength(1);
+      expect(tableCount.textContent).toContain("1 of 2 matching");
+
+      searchInput.value = "no-such-model";
+      searchInput.dispatchEvent(new Event("input"));
+      vi.advanceTimersByTime(160);
+      expect(tbody.querySelector(".table-empty")!.textContent).toContain('No models match "no-such-model"');
+      const clearBtn = tbody.querySelector<HTMLButtonElement>('button[data-action="clear-search"]')!;
+      clearBtn.click();
+      expect(searchInput.value).toBe("");
+      expect(tbody.querySelectorAll("tr")).toHaveLength(2);
+      expect(tableCount.textContent).toContain("(2 models)");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("applies pinned inspector Only creator and Search family actions", () => {
+    const rows = [
+      makeModel({ id: "1", name: "GPT-5 (High)", creator: "OpenAI", intelligence_index: 60 }),
+      makeModel({ id: "2", name: "Claude (High)", creator: "Anthropic", intelligence_index: 58 }),
+    ];
+    init(makePayload(rows));
+    const costDiv = document.getElementById("chart-cost") as PlotlyGraphDiv & {
+      listeners: Record<string, Array<(ev: unknown) => void>>;
+    };
+    const datum = (plots["chart-cost"].traces.find((t) => t.name === "Models")!.customdata as Array<{ creator: string }>)[0];
+    costDiv.listeners.plotly_click[0]({ points: [{ customdata: datum }] });
+
+    const insp = document.getElementById("inspector-cost")!;
+    const onlyBtn = Array.from(insp.querySelectorAll("button")).find((b) => b.textContent?.startsWith("Only "))!;
+    onlyBtn.click();
+    expect((document.getElementById("creator-filter") as HTMLSelectElement).value).toBe(datum.creator);
+
+    // Re-pin and test Search family
+    costDiv.listeners.plotly_click[0]({ points: [{ customdata: datum }] });
+    const famBtn = Array.from(insp.querySelectorAll("button")).find((b) => b.textContent === "Search family")!;
+    famBtn.click();
+    expect((document.getElementById("search-filter") as HTMLInputElement).value).toBe("GPT-5");
+  });
+
+  it("collapses filters by default on mobile width and persists theme choice", () => {
+    const origWidth = window.innerWidth;
+    Object.defineProperty(window, "innerWidth", { value: 390, configurable: true });
+    try {
+      init(makePayload(sampleRows()));
+      const controlsBar = document.getElementById("controls-bar")!;
+      const toggleBtn = document.getElementById("toggle-controls") as HTMLButtonElement;
+      expect(controlsBar.hidden).toBe(true);
+      expect(toggleBtn.textContent).toBe("Show Filters");
+      toggleBtn.click();
+      expect(controlsBar.hidden).toBe(false);
+      expect(toggleBtn.textContent).toBe("Hide Filters");
+
+      const themeSel = document.getElementById("theme-toggle") as HTMLSelectElement;
+      themeSel.value = "light";
+      themeSel.dispatchEvent(new Event("change"));
+      expect(localStorage.getItem("aa_free_tier_theme_v1")).toBe("light");
+      expect(document.documentElement.getAttribute("data-theme")).toBe("light");
+    } finally {
+      Object.defineProperty(window, "innerWidth", { value: origWidth, configurable: true });
+    }
+  });
+
+  it("guards disabled e2e_s option on hashchange and updates Cost vs. Time Y-axis on wait-metric switch", () => {
+    const row = makeModel({ id: "1", name: "NoE2E", e2e_s: null, ttfat_s: 2.5 });
+    init(makePayload([row]));
+    const waitSel = document.getElementById("wait-metric") as HTMLSelectElement;
+
+    history.replaceState(null, "", "#wait=e2e_s");
+    window.dispatchEvent(new Event("hashchange"));
+    expect(waitSel.value).toBe("est_task_gen_s");
+
+    waitSel.value = "ttfat_s";
+    waitSel.dispatchEvent(new Event("change"));
+    expect((plots["chart-cost-time"].layout.yaxis as { title: string }).title).toContain("Time to First Answer Token");
+    expect((plots["chart-wait"].layout.xaxis as { title: string }).title).toContain("Time to First Answer Token");
   });
 });

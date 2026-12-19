@@ -109,11 +109,24 @@ export function init(overridePayload?: DashboardPayload): void {
   const tableFooterEl = document.getElementById("table-footer") as HTMLElement | null;
   const tableShowAllBtn = document.getElementById("table-show-all-btn") as HTMLButtonElement | null;
 
+  const MOBILE_BREAKPOINT = 768;
   let tableSortKey = "intelligence_index";
   let tableSortDir: SortDir = "desc";
   let tableShowAll = false;
   let lastFilteredRows: PreprocessedRow[] = [];
+  let lastTableTotalCount = 0;
+  let lastTableSearch = "";
   let cachedFiltered: PreprocessedRow[] = [];
+
+  const filterRowsBySearch = (rows: PreprocessedRow[], searchText: string): PreprocessedRow[] => {
+    const q = (searchText || "").trim().toLowerCase();
+    if (!q) return rows;
+    return rows.filter(
+      (r) =>
+        (r._nameLc ?? String(r.name || "").toLowerCase()).includes(q) ||
+        (r._creatorLc ?? String(r.creator || "").toLowerCase()).includes(q),
+    );
+  };
 
   preprocessRows(PAYLOAD.rows);
   const hasE2E = PAYLOAD.rows.some((r) => r.e2e_s !== null && r.e2e_s !== undefined && r.e2e_s >= 0);
@@ -193,7 +206,13 @@ export function init(overridePayload?: DashboardPayload): void {
     });
   }
 
-  if (typeof window !== "undefined" && window.innerWidth > 0 && window.innerWidth <= 768 && controlsBar && toggleControlsBtn) {
+  if (
+    typeof window !== "undefined" &&
+    window.innerWidth > 0 &&
+    window.innerWidth <= MOBILE_BREAKPOINT &&
+    controlsBar &&
+    toggleControlsBtn
+  ) {
     controlsBar.hidden = true;
     toggleControlsBtn.setAttribute("aria-expanded", "false");
     toggleControlsBtn.textContent = "Show Filters";
@@ -296,10 +315,22 @@ export function init(overridePayload?: DashboardPayload): void {
     }
   };
 
-  const renderModelTable = (rows: PreprocessedRow[], resetPage = true) => {
+  const renderModelTable = (
+    rows: PreprocessedRow[],
+    resetPage = true,
+    searchQuery = lastTableSearch,
+    totalBeforeSearch = rows.length,
+  ) => {
     lastFilteredRows = rows;
+    lastTableSearch = searchQuery;
+    lastTableTotalCount = totalBeforeSearch;
     if (resetPage) tableShowAll = false;
-    if (tableCountEl) tableCountEl.textContent = ` (${rows.length} models)`;
+    const trimmedSearch = (searchQuery || "").trim();
+    if (tableCountEl) {
+      tableCountEl.textContent = trimmedSearch
+        ? ` (${rows.length} of ${totalBeforeSearch} matching)`
+        : ` (${rows.length} models)`;
+    }
     if (!tableBody) return;
     const sorted = sortModelRows(rows, tableSortKey, tableSortDir);
     const visible = tableShowAll ? sorted : sorted.slice(0, TABLE_PAGE_SIZE);
@@ -308,6 +339,30 @@ export function init(overridePayload?: DashboardPayload): void {
     }
     if (tableShowAllBtn && sorted.length > TABLE_PAGE_SIZE && !tableShowAll) {
       tableShowAllBtn.textContent = `Show all ${sorted.length} models (showing ${visible.length})`;
+    }
+    if (sorted.length === 0) {
+      const tr = document.createElement("tr");
+      const td = document.createElement("td");
+      td.className = "table-empty";
+      td.colSpan = hasE2E ? 13 : 12;
+      td.appendChild(
+        document.createTextNode(
+          trimmedSearch
+            ? `No models match "${trimmedSearch}".`
+            : "No models match the current filters.",
+        ),
+      );
+      if (trimmedSearch) {
+        const clearBtn = document.createElement("button");
+        clearBtn.type = "button";
+        clearBtn.className = "btn-sm";
+        clearBtn.textContent = "Clear search";
+        clearBtn.setAttribute("data-action", "clear-search");
+        td.appendChild(clearBtn);
+      }
+      tr.appendChild(td);
+      tableBody.replaceChildren(tr);
+      return;
     }
     const frag = document.createDocumentFragment();
     for (const r of visible) {
@@ -379,6 +434,9 @@ export function init(overridePayload?: DashboardPayload): void {
         }
       } else if (action === "hide" && modelName) {
         hideModelByName(modelName);
+      } else if (action === "clear-search") {
+        if (searchInput) searchInput.value = "";
+        redraw("search");
       }
     });
   }
@@ -386,7 +444,7 @@ export function init(overridePayload?: DashboardPayload): void {
   if (tableShowAllBtn) {
     tableShowAllBtn.addEventListener("click", () => {
       tableShowAll = true;
-      renderModelTable(lastFilteredRows, false);
+      renderModelTable(lastFilteredRows, false, lastTableSearch, lastTableTotalCount);
     });
   }
 
@@ -413,7 +471,7 @@ export function init(overridePayload?: DashboardPayload): void {
         tableSortDir = key === "name" || key === "creator" || key === "release_date" ? "asc" : "desc";
       }
       updateSortHeaders();
-      renderModelTable(lastFilteredRows);
+      renderModelTable(lastFilteredRows, true, lastTableSearch, lastTableTotalCount);
     };
     for (const th of Array.from(modelTableEl.querySelectorAll("th[data-sort]"))) {
       th.addEventListener("click", () => toggleSort(th));
@@ -676,11 +734,11 @@ export function init(overridePayload?: DashboardPayload): void {
     }
     if (scope === "all" || scope === "search") {
       renderTimeline(filtered, tokens, onModelClick, { search });
+      renderCapabilities(filtered, PAYLOAD.capabilities, tokens, { search });
+      renderLatencyAndCache(filtered, tokens, { search });
+      renderModelTable(filterRowsBySearch(filtered, search), true, search, filtered.length);
     }
     if (scope === "all") {
-      renderCapabilities(filtered, PAYLOAD.capabilities, tokens);
-      renderLatencyAndCache(filtered, tokens);
-      renderModelTable(filtered);
       pinnedByChart.clear();
       for (const id of INSPECTABLE_CHARTS) {
         setInspector(id, null);
@@ -905,7 +963,7 @@ export function init(overridePayload?: DashboardPayload): void {
       hs.wait === "ttfat_s" ||
       hs.wait === "est_500_tok_s"
     ) {
-      waitSel.value = hs.wait;
+      waitSel.value = hs.wait === "e2e_s" && !hasE2E ? defaultWaitMetric : hs.wait;
     }
     if (hs.color === "speed" || hs.color === "time" || hs.color === "creator") colorSel.value = hs.color;
     if (hs.labels === "auto" || hs.labels === "pareto" || hs.labels === "off") labelSel.value = hs.labels;

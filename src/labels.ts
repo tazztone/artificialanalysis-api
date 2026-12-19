@@ -153,6 +153,7 @@ export function buildFamilyLabelCandidates(
   search: string,
   matches: (r: PreprocessedRow) => boolean,
   plotX: (r: PreprocessedRow) => number | null,
+  yKey = "intelligence_index",
 ): FamilyLabelCandidate[] {
   const groups = new Map<
     string,
@@ -171,20 +172,22 @@ export function buildFamilyLabelCandidates(
     }
     groups.get(fKey)!.rows.push(r);
   }
+  const numY = (r: PreprocessedRow) => {
+    const v = r[yKey];
+    return typeof v === "number" && Number.isFinite(v) ? v : 0;
+  };
   const items: FamilyLabelCandidate[] = [];
   for (const g of groups.values()) {
-    const descII = [...g.rows].sort(
+    const descY = [...g.rows].sort(
       (a, b) =>
-        (b.intelligence_index ?? 0) - (a.intelligence_index ?? 0) ||
+        numY(b) - numY(a) ||
         ((b._pv && b._pv.rank) ?? -1) - ((a._pv && a._pv.rank) ?? -1) ||
         (plotX(b) ?? 0) - (plotX(a) ?? 0),
     );
-    const ascII = [...g.rows].sort(
-      (a, b) =>
-        (a.intelligence_index ?? 0) - (b.intelligence_index ?? 0) ||
-        (plotX(a) ?? 0) - (plotX(b) ?? 0),
+    const ascY = [...g.rows].sort(
+      (a, b) => numY(a) - numY(b) || (plotX(a) ?? 0) - (plotX(b) ?? 0),
     );
-    const frontierRows = descII.filter((r) => frontierIdSet && frontierIdSet.has(r.id));
+    const frontierRows = descY.filter((r) => frontierIdSet && frontierIdSet.has(r.id));
     const anchors: PreprocessedRow[] = [];
     const seenAnchor = new Set<string>();
     const pushAnchor = (r: PreprocessedRow | undefined) => {
@@ -195,16 +198,16 @@ export function buildFamilyLabelCandidates(
         anchors.push(r);
       }
     };
-    pushAnchor(descII[0]);
-    pushAnchor(ascII[0]);
+    pushAnchor(descY[0]);
+    pushAnchor(ascY[0]);
     if (frontierRows.length > 0) pushAnchor(frontierRows[0]);
-    if (ascII.length >= 3) pushAnchor(ascII[Math.floor(ascII.length / 2)]);
+    if (ascY.length >= 3) pushAnchor(ascY[Math.floor(ascY.length / 2)]);
     items.push({
       familyKey: g.familyKey,
       creator: g.creator,
       label: g.familyLabel,
       anchors,
-      maxII: descII[0].intelligence_index ?? 0,
+      maxII: descY[0].intelligence_index ?? 0,
       touchesFrontier: frontierRows.length > 0,
       matchesSearch: Boolean(search) && g.rows.some((r) => matches(r)),
     });
