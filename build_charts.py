@@ -242,7 +242,7 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
     a {{ color:var(--accent); }}
     @media (max-width: 900px) {{
       header, .jump-nav, .controls, .active-filters-bar, .exclusion-panel, main {{ padding-left:12px; padding-right:12px; }}
-      .jump-nav {{ flex-wrap:nowrap; overflow-x:auto; white-space:nowrap; -webkit-overflow-scrolling:touch; }}
+      .jump-nav {{ flex-wrap:nowrap; overflow-x:auto; white-space:nowrap; -webkit-overflow-scrolling:touch; scrollbar-width:thin; }}
       .jump-nav a {{ flex:0 0 auto; }}
       .card {{ scroll-margin-top:76px; }}
       .chart {{ height:420px; }}
@@ -2120,7 +2120,8 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
         }}
       }}
       const shapes = [];
-      if (isCostChart && scale === "log" && zeroRows.length > 0 && posRows.length > 0) {{
+      const hasZeroSep = isCostChart && scale === "log" && zeroRows.length > 0 && posRows.length > 0;
+      if (hasZeroSep) {{
         const posMinLog = Math.log10(Math.min(...posRows.map(r => r[xKey])));
         const sepX = 10 ** ((Math.log10(logFloor) + posMinLog) / 2);
         shapes.push({{
@@ -2131,6 +2132,7 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
           x1: sepX,
           y0: 0,
           y1: 1,
+          layer: "below",
           line: {{ color: tokens.border, width: 1, dash: "dot" }},
         }});
       }}
@@ -2145,6 +2147,8 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
           yanchor: "top",
           text: "Sweet Spot",
           showarrow: false,
+          bgcolor: hasZeroSep ? (tokens.isLight ? "rgba(236,253,245,0.9)" : "rgba(15,23,42,0.8)") : undefined,
+          borderpad: hasZeroSep ? 2 : undefined,
           font: {{ size: 11, color: tokens.sweetSpotText }},
         }});
       }} else if (candidateRows.length === 0) {{
@@ -2530,7 +2534,8 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
       }}
 
       const ctShapes = [];
-      if (scale === "log" && zeroRows.length > 0 && posRows.length > 0) {{
+      const hasZeroSep = scale === "log" && zeroRows.length > 0 && posRows.length > 0;
+      if (hasZeroSep) {{
         const posMinLog = Math.log10(Math.min(...posRows.map(r => r.cost_per_task)));
         const sepX = 10 ** ((Math.log10(logFloor) + posMinLog) / 2);
         ctShapes.push({{
@@ -2541,6 +2546,7 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
           x1: sepX,
           y0: 0,
           y1: 1,
+          layer: "below",
           line: {{ color: tokens.border, width: 1, dash: "dot" }},
         }});
       }}
@@ -2555,6 +2561,8 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
           yanchor: "top",
           text: "Sweet Spot",
           showarrow: false,
+          bgcolor: hasZeroSep ? (tokens.isLight ? "rgba(236,253,245,0.9)" : "rgba(15,23,42,0.8)") : undefined,
+          borderpad: hasZeroSep ? 2 : undefined,
           font: {{ size: 11, color: tokens.sweetSpotText }},
         }});
       }} else if (candidateRows.length === 0) {{
@@ -2816,16 +2824,18 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
         showarrow: false,
         font: {{ size: 14, color: tokens.muted }},
       }}] : [];
-      const missingTtftCount = rows.filter(r =>
-        (r.ttft_s === null || r.ttft_s === undefined) &&
-        r.ttfat_s !== null && r.ttfat_s !== undefined && r.ttfat_s > 0
+      const unsplitWaitCount = rows.filter(r =>
+        r.ttfat_s !== null && r.ttfat_s !== undefined && r.ttfat_s > 0 &&
+        (r.ttft_s === null || r.ttft_s === undefined || r.thinking_wait_s === null || r.thinking_wait_s === undefined || r.thinking_wait_s <= 0)
       ).length;
       const lcNoteEl = document.getElementById("note-latency-cache");
       if (lcNoteEl) {{
-        const exclNote = missingTtftCount > 0 ? ` (${{missingTtftCount}} model${{missingTtftCount === 1 ? "" : "s"}} with TTFAT omitted — missing TTFT data)` : "";
+        const exclNote = unsplitWaitCount > 0
+          ? ` (${{unsplitWaitCount}} model${{unsplitWaitCount === 1 ? "" : "s"}} with TTFAT omitted — TTFT missing or equals TTFAT)`
+          : "";
         lcNoteEl.textContent = `Top: Thinking wait (TTFT to TTFAT, ${{waitTop.length}} shown${{exclNote}}). Bottom: Prompt-cache discount % (${{cacheTop.length}} shown with input > $0).`;
       }}
-      const waitTitlePart = waitTop.length < 15 ? `Top ${{waitTop.length}} with TTFT` : "Top 15 Thinking Wait";
+      const waitTitlePart = waitTop.length < 15 ? `Top ${{waitTop.length}} split` : "Top 15 Thinking Wait";
       plotChart("chart-latency-cache", traces, {{
         ...baseLayout(tokens),
         barmode: "stack",
