@@ -8,6 +8,7 @@ import json
 import math
 import os
 import tempfile
+from datetime import datetime, timezone
 from pathlib import Path
 
 CAPABILITY_FIELDS = (
@@ -131,6 +132,19 @@ def _sanitize_non_finite(obj):
     return obj
 
 
+def _format_sync_time(iso: str) -> str:
+    """Format ISO-8601 timestamp as 'YYYY-MM-DD HH:MM UTC' matching JS formatSyncTime."""
+    if not iso:
+        return "unknown"
+    try:
+        dt = datetime.fromisoformat(str(iso).replace("Z", "+00:00"))
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+        return dt.astimezone(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
+    except ValueError:
+        return str(iso)
+
+
 def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Path:
     """Render self-contained interactive Plotly HTML dashboard from cached payload."""
     rows = _sanitize_non_finite(extract_chart_rows(payload.get("data") or []))
@@ -145,12 +159,14 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
     safe_json = json.dumps(data_blob, separators=(",", ":"), allow_nan=False).replace("</", "<\\/")
     title_ver = html.escape(str(data_blob["intelligence_index_version"]))
     synced_str = html.escape(str(data_blob["synced_at"]))
+    synced_display = html.escape(_format_sync_time(str(data_blob["synced_at"])))
 
     html_doc = f"""<!doctype html>
 <html lang="en">
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="description" content="Interactive Pareto frontier dashboard for Artificial Analysis free-tier LLM benchmarks: Intelligence Index, cost per task, wait time, speed, capabilities, and release timeline." />
   <title>Artificial Analysis Free-Tier Charts (II v{title_ver})</title>
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%230f172a'/%3E%3Cpath d='M7 22L13 15L18 18L25 9' fill='none' stroke='%2338bdf8' stroke-width='3' stroke-linecap='round' stroke-linejoin='round'/%3E%3Ccircle cx='25' cy='9' r='2.5' fill='%2322c55e'/%3E%3C/svg%3E" />
   <script src="{PLOTLY_CDN}"></script>
@@ -239,7 +255,7 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
   <header>
     <div>
       <h1>Artificial Analysis — Free-Tier Model Explorer</h1>
-      <div class="meta" id="summary-meta" title="{synced_str}">II v{title_ver} · synced {synced_str}</div>
+      <div class="meta" id="summary-meta" title="{synced_str}">II v{title_ver} · synced {synced_display}</div>
     </div>
     <div class="header-actions">
       <span id="model-count-badge" class="model-badge">0/0 models</span>
@@ -402,19 +418,19 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
         <table id="model-table">
           <thead>
             <tr>
-              <th data-sort="name" tabindex="0" aria-sort="none">Model</th>
-              <th data-sort="creator" tabindex="0" aria-sort="none">Creator</th>
-              <th data-sort="release_date" tabindex="0" aria-sort="none">Release</th>
-              <th data-sort="intelligence_index" class="num" tabindex="0" aria-sort="descending">II ↓</th>
-              <th data-sort="cost_per_task" class="num" tabindex="0" aria-sort="none">Cost/Task</th>
-              <th data-sort="blended_price_3_to_1" class="num" tabindex="0" aria-sort="none">Blended $/1M</th>
-              <th data-sort="output_tps" class="num" tabindex="0" aria-sort="none">Speed</th>
-              <th data-sort="ttfat_s" class="num" tabindex="0" aria-sort="none">TTFAT</th>
-              <th data-sort="e2e_s" class="num" tabindex="0" aria-sort="none">E2E</th>
-              <th data-sort="out_equiv_tokens_k" class="num" tabindex="0" aria-sort="none">Out-Equiv Tok</th>
-              <th data-sort="est_task_gen_s" class="num" tabindex="0" aria-sort="none">Est. Gen*</th>
-              <th data-sort="cache_discount_pct" class="num" tabindex="0" aria-sort="none">Cache %</th>
-              <th>Action</th>
+              <th scope="col" data-sort="name" tabindex="0" aria-sort="none">Model</th>
+              <th scope="col" data-sort="creator" tabindex="0" aria-sort="none">Creator</th>
+              <th scope="col" data-sort="release_date" tabindex="0" aria-sort="none">Release</th>
+              <th scope="col" data-sort="intelligence_index" class="num" tabindex="0" aria-sort="descending">II ↓</th>
+              <th scope="col" data-sort="cost_per_task" class="num" tabindex="0" aria-sort="none">Cost/Task</th>
+              <th scope="col" data-sort="blended_price_3_to_1" class="num" tabindex="0" aria-sort="none">Blended $/1M</th>
+              <th scope="col" data-sort="output_tps" class="num" tabindex="0" aria-sort="none">Speed</th>
+              <th scope="col" data-sort="ttfat_s" class="num" tabindex="0" aria-sort="none">TTFAT</th>
+              <th scope="col" data-sort="e2e_s" data-col="e2e_s" class="num" tabindex="0" aria-sort="none">E2E</th>
+              <th scope="col" data-sort="out_equiv_tokens_k" class="num" tabindex="0" aria-sort="none">Out-Equiv Tok</th>
+              <th scope="col" data-sort="est_task_gen_s" class="num" tabindex="0" aria-sort="none">Est. Gen*</th>
+              <th scope="col" data-sort="cache_discount_pct" class="num" tabindex="0" aria-sort="none">Cache %</th>
+              <th scope="col">Action</th>
             </tr>
           </thead>
           <tbody id="model-table-body"></tbody>
@@ -427,7 +443,7 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
   </main>
   <footer>
     Data sourced from <a href="https://artificialanalysis.ai/" target="_blank" rel="noopener noreferrer">Artificial Analysis</a>
-    (Free tier API v2 · Intelligence Index v{title_ver} · Synced {synced_str}).
+    (Free tier API v2 · Intelligence Index v{title_ver} · <span title="{synced_str}">Synced {synced_display}</span>).
   </footer>
   <script id="aa-data" type="application/json">{safe_json}</script>
   <script>
@@ -571,7 +587,7 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
         el.className = isPinned ? "hover-inspector is-pinned" : "hover-inspector";
       }}
       if (!activeDatum) {{
-        el.innerHTML = '<div class="inspector-text">Hover a point for details. <span style="opacity:0.7">· Click any dot to pin &amp; filter</span></div>';
+        el.innerHTML = '<div class="inspector-text">Hover a point for details. <span>· Click any dot to pin &amp; filter</span></div>';
         return;
       }}
       el.innerHTML = `<div class="inspector-text">${{formatInspectorData(activeDatum, isPinned)}}</div>`;
@@ -1183,6 +1199,14 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
       return v === null || v === undefined ? "n/a" : `${{Number(v).toFixed(Math.abs(v) < 1 ? 4 : 2)}}${{unit}}`;
     }}
 
+    function fmtClean(v, unit = "") {{
+      if (v === null || v === undefined) return "n/a";
+      const n = Number(v);
+      if (!Number.isFinite(n)) return "n/a";
+      if (Number.isInteger(n)) return `${{n}}${{unit}}`;
+      return `${{n.toFixed(Math.abs(n) < 1 ? 4 : 2)}}${{unit}}`;
+    }}
+
     function hoverText(r) {{
       const genPart = (r.est_task_gen_s !== null && r.est_task_gen_s !== undefined) ? `<br>Est. Gen*: ${{formatDuration(r.est_task_gen_s)}}` : "";
       return `<b>${{escHtml(r.name)}}</b> (${{escHtml(r.creator)}})<br>Released: ${{escHtml(r.release_date || "n/a")}}<br>Intelligence: ${{fmt(r.intelligence_index)}}<br>Cost/Task: $${{fmt(r.cost_per_task)}}<br>Blended 3:1: $${{fmt(r.blended_price_3_to_1)}}/1M<br>Speed: ${{fmt(r.output_tps, " tok/s")}}<br>E2E: ${{formatDuration(r.e2e_s)}}<br>TTFAT: ${{fmt(r.ttfat_s, "s")}} (TTFT ${{fmt(r.ttft_s, "s")}})<br>Out-Equiv Tok: ${{formatTokensK(r.out_equiv_tokens_k)}}${{genPart}}`;
@@ -1697,7 +1721,11 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
 
       if (noteId) {{
         const noteEl = document.getElementById(noteId);
-        if (customNote) {{
+        if (paretoOnly) {{
+          const zeroSuffix = (zeroRows.length > 0 && scale === "log") ? `; ${{zeroRows.length}} at $0 log floor` : "";
+          const base = `Showing ${{frontier.length}} Pareto models (of ${{candidateRows.length}} scored${{zeroSuffix}}).`;
+          noteEl.textContent = customNote ? `${{base}} ${{customNote}}` : base;
+        }} else if (customNote) {{
           noteEl.textContent = customNote;
         }} else if (zeroRows.length > 0 && scale === "log") {{
           noteEl.textContent = `${{mainRows.length}} paid + ${{zeroRows.length}} $0 models (plotted at left-edge log floor); ${{frontier.length}} on Pareto frontier.`;
@@ -1791,6 +1819,7 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
               ys.push(it.row.intelligence_index);
             }}
           }});
+          const hasFrontierPt = segs.some(seg => seg.items.some(it => frontierIdSet.has(it.row.id)));
           traces.push({{
             type: "scatter",
             mode: "lines",
@@ -1801,7 +1830,7 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
             y: ys,
             line: {{ color: familyColorMap.get(grp), width: 1.5 }},
             opacity: paretoOnly ? 0.14 : (colorMode === "creator" ? 0.55 : 0.48),
-            showlegend: colorMode !== "creator",
+            showlegend: colorMode !== "creator" && (!paretoOnly || hasFrontierPt),
             hoverinfo: "skip",
           }});
         }}
@@ -1819,6 +1848,7 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
           const items = byGroup.get(grp);
           if (!items || items.length === 0) continue;
           const baseOp = pointOpacity(items);
+          const hasFrontierPt = items.some(r => frontierIdSet.has(r.id));
           const traceIdx = traces.length;
           traces.push({{
             type: "scatter",
@@ -1826,6 +1856,7 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
             name: grp,
             legendgroup: grp,
             legendrank: grp === "Other" ? 30 : 20,
+            showlegend: !paretoOnly || hasFrontierPt,
             x: items.map(plotX),
             y: items.map(r => r.intelligence_index),
             customdata: items.map(makeCustomData),
@@ -1891,6 +1922,7 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
             type: "scatter",
             mode: "markers",
             name: isLogCostColor ? "No cost data" : "No time data",
+            showlegend: !paretoOnly || missingColorRows.some(r => frontierIdSet.has(r.id)),
             x: missingColorRows.map(r => r[xKey]),
             y: missingColorRows.map(r => r.intelligence_index),
             customdata: missingColorRows.map(makeCustomData),
@@ -1913,6 +1945,7 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
             type: "scatter",
             mode: "markers",
             name: scale === "log" ? "$0 Models (log floor)" : "$0 Models",
+            showlegend: !paretoOnly || zeroRows.some(r => frontierIdSet.has(r.id)),
             x: zeroRows.map(plotX),
             y: zeroRows.map(r => r.intelligence_index),
             customdata: zeroRows.map(makeCustomData),
@@ -1961,6 +1994,7 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
             type: "scatter",
             mode: "markers",
             name: "No speed data",
+            showlegend: !paretoOnly || noSpeedRows.some(r => frontierIdSet.has(r.id)),
             x: noSpeedRows.map(r => r[xKey]),
             y: noSpeedRows.map(r => r.intelligence_index),
             customdata: noSpeedRows.map(makeCustomData),
@@ -1983,6 +2017,7 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
             type: "scatter",
             mode: "markers",
             name: scale === "log" ? "$0 Models (log floor)" : "$0 Models",
+            showlegend: !paretoOnly || zeroRows.some(r => frontierIdSet.has(r.id)),
             x: zeroRows.map(plotX),
             y: zeroRows.map(r => r.intelligence_index),
             customdata: zeroRows.map(makeCustomData),
@@ -2179,11 +2214,18 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
       if (noteId) {{
         const noteEl = document.getElementById(noteId);
         if (noteEl) {{
-          const countDesc = (zeroRows.length > 0 && scale === "log")
-            ? `${{posRows.length}} paid + ${{zeroRows.length}} $0 models (plotted at left-edge log floor)`
-            : `${{candidateRows.length}} models plotted`;
           const caveat = timeKey === "est_task_gen_s" ? " · Output-equiv upper bound; excludes $0 models." : "";
-          noteEl.textContent = `${{countDesc}}; ${{frontier2D.length}} on II×Cost frontier (${{frontier3D.length}} on 3D II×Cost×Time Pareto).${{caveat}}`;
+          const mirrorNote = colorMode === "creator"
+            ? "Note: mirrors Cost/Task above in Creator color mode — switch Color to Speed to compare. · "
+            : (colorMode === "time" ? "Note: mirrors Cost/Task above in Time color mode — switch Color to Speed to compare. · " : "");
+          if (paretoOnly) {{
+            noteEl.textContent = `${{mirrorNote}}Showing ${{frontier3D.length}} 3D Pareto models (of ${{candidateRows.length}} scored; ${{frontier2D.length}} on 2D II×Cost frontier).${{caveat}}`;
+          }} else {{
+            const countDesc = (zeroRows.length > 0 && scale === "log")
+              ? `${{posRows.length}} paid + ${{zeroRows.length}} $0 models (plotted at left-edge log floor)`
+              : `${{candidateRows.length}} models plotted`;
+            noteEl.textContent = `${{mirrorNote}}${{countDesc}}; ${{frontier2D.length}} on II×Cost frontier (${{frontier3D.length}} on 3D II×Cost×Time Pareto).${{caveat}}`;
+          }}
         }}
       }}
 
@@ -2271,6 +2313,7 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
               ys.push(it.row.intelligence_index);
             }}
           }});
+          const hasFrontierPt = segs.some(seg => seg.items.some(it => frontier3DIdSet.has(it.row.id)));
           traces.push({{
             type: "scatter",
             mode: "lines",
@@ -2281,7 +2324,7 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
             y: ys,
             line: {{ color: familyColorMap.get(grp), width: 1.5 }},
             opacity: paretoOnly ? 0.14 : (colorMode === "creator" ? 0.55 : 0.48),
-            showlegend: colorMode !== "creator",
+            showlegend: colorMode !== "creator" && (!paretoOnly || hasFrontierPt),
             hoverinfo: "skip",
           }});
         }}
@@ -2299,6 +2342,7 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
           const items = byGroup.get(grp);
           if (!items || items.length === 0) continue;
           const baseOp = pointOpacity(items);
+          const hasFrontierPt = items.some(r => frontier3DIdSet.has(r.id));
           const traceIdx = traces.length;
           traces.push({{
             type: "scatter",
@@ -2306,6 +2350,7 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
             name: grp,
             legendgroup: grp,
             legendrank: grp === "Other" ? 30 : 20,
+            showlegend: !paretoOnly || hasFrontierPt,
             x: items.map(plotX),
             y: items.map(r => r.intelligence_index),
             customdata: items.map(makeCustomData),
@@ -2365,6 +2410,7 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
             type: "scatter",
             mode: "markers",
             name: scale === "log" ? "$0 Models (log floor)" : "$0 Models",
+            showlegend: !paretoOnly || zeroRows.some(r => frontier3DIdSet.has(r.id)),
             x: zeroRows.map(plotX),
             y: zeroRows.map(r => r.intelligence_index),
             customdata: zeroRows.map(makeCustomData),
@@ -2828,8 +2874,15 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
       const waitSel = document.getElementById("wait-metric");
       if (!hasE2E && waitSel && waitSel.options) {{
         for (const opt of waitSel.options) {{
-          if (opt.value === "e2e_s") opt.textContent = "E2E Response (s) — no data";
+          if (opt.value === "e2e_s") {{
+            opt.textContent = "E2E Response (s) — no data";
+            opt.disabled = true;
+          }}
         }}
+      }}
+      if (!hasE2E && modelTableEl && typeof modelTableEl.querySelector === "function") {{
+        const e2eTh = modelTableEl.querySelector('th[data-col="e2e_s"]');
+        if (e2eTh) e2eTh.hidden = true;
       }}
 
       const savedTheme = loadSavedTheme();
@@ -3055,12 +3108,12 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
           const cells = [
             {{ val: r.creator || "n/a", num: false }},
             {{ val: r.release_date || "n/a", num: false }},
-            {{ val: fmt(r.intelligence_index), num: true }},
+            {{ val: fmtClean(r.intelligence_index), num: true }},
             {{ val: r.cost_per_task === null || r.cost_per_task === undefined ? "n/a" : `$${{fmt(r.cost_per_task)}}`, num: true }},
             {{ val: r.blended_price_3_to_1 === null || r.blended_price_3_to_1 === undefined ? "n/a" : `$${{fmt(r.blended_price_3_to_1)}}`, num: true }},
-            {{ val: fmt(r.output_tps, " tok/s"), num: true }},
+            {{ val: fmtClean(r.output_tps, " tok/s"), num: true }},
             {{ val: fmt(r.ttfat_s, "s"), num: true }},
-            {{ val: formatDuration(r.e2e_s), num: true }},
+            ...(hasE2E ? [{{ val: formatDuration(r.e2e_s), num: true }}] : []),
             {{ val: formatTokensK(r.out_equiv_tokens_k), num: true }},
             {{ val: formatDuration(r.est_task_gen_s), num: true }},
             {{ val: r.cache_discount_pct === null || r.cache_discount_pct === undefined ? "n/a" : `${{Number(r.cache_discount_pct).toFixed(1)}}%`, num: true }},
@@ -3079,6 +3132,7 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
           if (hideBtn.setAttribute) {{
             hideBtn.setAttribute("data-action", "hide");
             hideBtn.setAttribute("data-name", r.name || "");
+            hideBtn.setAttribute("aria-label", `Hide ${{r.name || "model"}}`);
           }}
           tdAct.appendChild(hideBtn);
           tr.appendChild(tdAct);
@@ -3206,7 +3260,7 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
             `II v${{PAYLOAD.intelligence_index_version}} · ${{chart1Plottable}} plotted (Chart 1) · synced ${{formatSyncTime(PAYLOAD.synced_at)}}`;
           summaryEl.title = String(PAYLOAD.synced_at || "");
           if (modelCountBadge) {{
-            modelCountBadge.textContent = `${{filtered.length}}/${{PAYLOAD.rows.length}} models`;
+            modelCountBadge.textContent = `${{filtered.length}}/${{PAYLOAD.rows.length}} models · ${{chart1Plottable}} plotted`;
             modelCountBadge.title = `${{chart1Plottable}} of ${{filtered.length}} filtered models have Cost/Task + II data for Chart 1`;
           }}
           if (deletePresetBtn) {{
