@@ -1,0 +1,208 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="description" content="Interactive Pareto frontier dashboard for Artificial Analysis free-tier LLM benchmarks: Intelligence Index, cost per task, wait time, speed, capabilities, and release timeline." />
+  <title>Artificial Analysis Free-Tier Charts (II v?)</title>
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%230f172a'/%3E%3Cpath d='M7 22L13 15L18 18L25 9' fill='none' stroke='%2338bdf8' stroke-width='3' stroke-linecap='round' stroke-linejoin='round'/%3E%3Ccircle cx='25' cy='9' r='2.5' fill='%2322c55e'/%3E%3C/svg%3E" />
+  <script src="https://cdn.plot.ly/plotly-2.35.2.min.js"></script>
+</head>
+<body>
+  <header>
+    <div>
+      <h1>Artificial Analysis — Free-Tier Model Explorer</h1>
+      <div class="meta" id="summary-meta" title="unknown">II v? · synced unknown</div>
+    </div>
+    <div class="header-actions">
+      <span id="model-count-badge" class="model-badge">0/0 models</span>
+      <label>Theme:
+        <select id="theme-toggle">
+          <option value="dark" selected>Dark</option>
+          <option value="light">Light (AA)</option>
+        </select>
+      </label>
+      <button id="toggle-controls" type="button" class="btn-sm" aria-expanded="true">Hide Filters</button>
+    </div>
+  </header>
+  <nav class="jump-nav" aria-label="Chart sections">
+    <a href="#card-cost">Cost/Task</a>
+    <a href="#card-cost-time">II × Cost × Time</a>
+    <a href="#card-wait">Wait Time</a>
+    <a href="#card-blended">Blended Price</a>
+    <a href="#card-capabilities">Capabilities</a>
+    <a href="#card-timeline">Timeline</a>
+    <a href="#card-latency-cache">Latency &amp; Cache</a>
+    <a href="#table-card">Model Table</a>
+  </nav>
+  <section id="controls-bar" class="controls">
+    <div class="control-group">
+      <span class="group-label">Filter</span>
+      <label>Creator:
+        <select id="creator-filter"><option value="__ALL__">All Creators</option></select>
+      </label>
+      <label>Released from:
+        <input id="date-filter" type="date" />
+      </label>
+      <label>Min II:
+        <select id="min-ii-filter">
+          <option value="0" selected>All II</option>
+          <option value="20">20+</option>
+          <option value="35">35+</option>
+          <option value="50">50+</option>
+          <option value="55">55+</option>
+          <option value="60">60+</option>
+        </select>
+      </label>
+      <label>Search:
+        <input id="search-filter" type="search" placeholder="Model or creator... (/)" />
+      </label>
+      <label title="Include $0 models (cost charts)"><input id="zero-filter" type="checkbox" /> Include $0</label>
+      <label>Preset:
+        <select id="preset-filter">
+          <option value="__NONE__" selected>None</option>
+          <option value="top_labs">Top Frontier Labs</option>
+          <option value="big3">Big 3 US Labs</option>
+          <option value="challengers">Challenger Labs</option>
+          <option value="reasoning_only">Reasoning Frontier</option>
+          <option value="paid_frontier">Paid Frontier</option>
+        </select>
+      </label>
+      <button id="toggle-exclusions" type="button" class="btn-sm" aria-expanded="false" aria-controls="exclusion-panel">Filter Providers / Models</button>
+      <button id="reset-filters" type="button" class="btn-sm">Reset</button>
+    </div>
+    <div class="control-group">
+      <span class="group-label">Display</span>
+      <label>X Scale:
+        <select id="scale-filter">
+          <option value="log" selected>Log</option>
+          <option value="linear">Linear</option>
+        </select>
+      </label>
+      <label>Time:
+        <select id="wait-metric">
+          <option value="e2e_s" selected>E2E Response (s)</option>
+          <option value="est_task_gen_s">Est. Task Gen* (s)</option>
+          <option value="ttfat_s">TTFAT (s)</option>
+          <option value="est_500_tok_s">Est. 500-tok (s)</option>
+        </select>
+      </label>
+      <label>Color:
+        <select id="color-mode">
+          <option value="speed" selected>Speed (tok/s)</option>
+          <option value="time">Time (selected)</option>
+          <option value="creator">Creator + Family Lines</option>
+        </select>
+      </label>
+      <label>Labels:
+        <select id="label-mode">
+          <option value="auto" selected>Families (auto)</option>
+          <option value="pareto">All Pareto</option>
+          <option value="off">Off</option>
+        </select>
+      </label>
+      <label title="Always show reasoning-effort model lines"><input id="show-family-lines" type="checkbox" checked /> Model lines</label>
+      <label title="Dim non-Pareto models and focus frontier"><input id="pareto-only" type="checkbox" /> Pareto only</label>
+    </div>
+  </section>
+  <section id="active-filters-bar" class="active-filters-bar" hidden></section>
+  <section id="exclusion-panel" class="exclusion-panel" hidden>
+    <div class="exclusion-row">
+      <strong>Providers:</strong>
+      <input id="provider-search" type="search" placeholder="Filter providers..." />
+      <button id="providers-all" type="button" class="btn-sm">All</button>
+      <button id="providers-none" type="button" class="btn-sm">None</button>
+      <span id="creator-override-note" class="inline-note" hidden></span>
+      <div id="provider-checkboxes" class="provider-grid"></div>
+    </div>
+    <div class="exclusion-row">
+      <div class="exclusion-subgroup">
+        <label>Hide models:
+          <input id="exclude-models" type="search" placeholder="Hide models (comma-separated)..." />
+        </label>
+        <span id="last-clicked-action"></span>
+      </div>
+      <div class="exclusion-subgroup exclusion-subgroup--presets">
+        <input id="save-preset-name" type="text" placeholder="Custom preset name..." />
+        <button id="save-preset-btn" type="button" class="btn-sm">Save Preset</button>
+        <button id="delete-preset-btn" type="button" class="btn-sm" disabled>Delete Custom</button>
+      </div>
+    </div>
+  </section>
+  <main>
+    <section id="card-cost" class="card">
+      <div id="note-cost" class="card-note"></div>
+      <div id="inspector-cost" class="hover-inspector">Hover a point for details.</div>
+      <div id="chart-cost" class="chart"></div>
+    </section>
+    <section id="card-cost-time" class="card">
+      <div id="note-cost-time" class="card-note"></div>
+      <div id="inspector-cost-time" class="hover-inspector">Hover a point for details.</div>
+      <div id="chart-cost-time" class="chart"></div>
+    </section>
+    <section id="card-wait" class="card">
+      <div id="note-wait" class="card-note">Free-tier proxy for task wall time: Time to First Answer Token (TTFAT) vs. Intelligence vs. Output Speed.</div>
+      <div id="inspector-wait" class="hover-inspector">Hover a point for details.</div>
+      <div id="chart-wait" class="chart"></div>
+    </section>
+    <section id="card-blended" class="card">
+      <div id="note-blended" class="card-note"></div>
+      <div id="inspector-blended" class="hover-inspector">Hover a point for details.</div>
+      <div id="chart-blended" class="chart"></div>
+    </section>
+    <section id="card-capabilities" class="card">
+      <div class="card-note">Top 25 models by average capability score across Artificial Analysis's 6 Capability Indexes.</div>
+      <div id="chart-capabilities" class="chart" style="height:620px;"></div>
+    </section>
+    <section id="card-timeline" class="card">
+      <div class="card-note">Release date vs. Intelligence Index with cumulative Intelligence frontier.</div>
+      <div id="inspector-timeline" class="hover-inspector">Hover a point for details.</div>
+      <div id="chart-timeline" class="chart"></div>
+    </section>
+    <section id="card-latency-cache" class="card">
+      <div id="note-latency-cache" class="card-note">Top: Thinking wait (TTFT to TTFAT, up to 15 slowest with TTFT data). Bottom: Prompt-cache discount % (top 15 with input &gt; $0).</div>
+      <div id="chart-latency-cache" class="chart" style="height:820px;"></div>
+    </section>
+    <section id="table-card" class="card">
+      <div class="table-header">
+        <div>
+          <strong>Filtered Model Comparison Table</strong>
+          <span id="table-count" class="meta"></span>
+        </div>
+        <button id="export-csv-btn" type="button" class="btn-sm">Export CSV</button>
+      </div>
+      <div class="table-scroll">
+        <table id="model-table">
+          <thead>
+            <tr>
+              <th scope="col" data-sort="name" tabindex="0" aria-sort="none">Model</th>
+              <th scope="col" data-sort="creator" tabindex="0" aria-sort="none">Creator</th>
+              <th scope="col" data-sort="release_date" tabindex="0" aria-sort="none">Release</th>
+              <th scope="col" data-sort="intelligence_index" class="num" tabindex="0" aria-sort="descending">II ↓</th>
+              <th scope="col" data-sort="cost_per_task" class="num" tabindex="0" aria-sort="none">Cost/Task</th>
+              <th scope="col" data-sort="blended_price_3_to_1" class="num" tabindex="0" aria-sort="none">Blended $/1M</th>
+              <th scope="col" data-sort="output_tps" class="num" tabindex="0" aria-sort="none">Speed</th>
+              <th scope="col" data-sort="ttfat_s" class="num" tabindex="0" aria-sort="none">TTFAT</th>
+              <th scope="col" data-sort="e2e_s" data-col="e2e_s" class="num" tabindex="0" aria-sort="none">E2E</th>
+              <th scope="col" data-sort="out_equiv_tokens_k" class="num" tabindex="0" aria-sort="none">Out-Equiv Tok</th>
+              <th scope="col" data-sort="est_task_gen_s" class="num" tabindex="0" aria-sort="none">Est. Gen*</th>
+              <th scope="col" data-sort="cache_discount_pct" class="num" tabindex="0" aria-sort="none">Cache %</th>
+              <th scope="col">Action</th>
+            </tr>
+          </thead>
+          <tbody id="model-table-body"></tbody>
+        </table>
+      </div>
+      <div id="table-footer" class="table-footer" hidden>
+        <button id="table-show-all-btn" type="button" class="btn-sm"></button>
+      </div>
+    </section>
+  </main>
+  <footer id="page-footer">
+    Data sourced from <a href="https://artificialanalysis.ai/" target="_blank" rel="noopener noreferrer">Artificial Analysis</a>
+    (Free tier API v2 · Intelligence Index v? · <span title="unknown">Synced unknown</span>).
+  </footer>
+  <script id="aa-data" type="application/json">{"synced_at":"unknown","tier":"free","intelligence_index_version":"?","rows":[],"capabilities":[]}</script>
+  <script type="module" src="/src/main.ts"></script>
+</body>
+</html>

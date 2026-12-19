@@ -23,7 +23,19 @@ jobs:
       - uses: actions/setup-python@v7
         with:
           python-version: "3.14"
-      - name: Run offline unit tests
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+      - name: Install frontend dependencies
+        run: npm ci
+      - name: Typecheck and run frontend tests
+        run: |
+          npm run typecheck
+          npm test
+      - name: Build single-file HTML template
+        run: npm run build
+      - name: Run offline Python unit tests
         run: python3 -m unittest test_pipeline.py -v
       - name: Sync Artificial Analysis data
         env:
@@ -31,7 +43,7 @@ jobs:
         run: |
           python3 sync.py
           python3 -c 'import json; d = json.load(open("data/language_models.json")); assert d.get("count", 0) > 0, "empty sync"'
-      - name: Build charts HTML
+      - name: Inject data into charts HTML
         run: |
           python3 build_charts.py
           cp dist/charts.html dist/index.html

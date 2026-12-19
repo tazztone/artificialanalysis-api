@@ -1,6 +1,6 @@
 # Artificial Analysis Free-Tier Charts
 
-Local Python 3.14 (stdlib-only) pipeline to sync [Artificial Analysis](https://artificialanalysis.ai/) v2 free-tier language model benchmarks on demand and build an interactive Plotly dashboard.
+Modular TypeScript + Vite frontend paired with a Python stdlib sync pipeline to fetch [Artificial Analysis](https://artificialanalysis.ai/) v2 free-tier language model benchmarks on demand and build a single self-contained Plotly dashboard.
 
 ## Setup
 
@@ -10,21 +10,33 @@ Add your API key to `.env`:
 AA_API_KEY=aa_your_key_here
 ```
 
+Install frontend dependencies once:
+
+```bash
+npm install
+```
+
 ## Usage
 
-1. Sync free-tier language model data (`~4` requests per sync out of `100/24h` quota):
+1. Build the single-file HTML template (`dist/index.html`):
+
+```bash
+npm run build
+```
+
+2. Sync free-tier language model data (`~4` requests per sync out of `100/24h` quota):
 
 ```bash
 python3 sync.py
 ```
 
-2. Build interactive charts (offline from `data/language_models.json`):
+3. Inject synced data into `dist/charts.html` (offline from `data/language_models.json`):
 
 ```bash
 python3 build_charts.py
 ```
 
-3. Open `dist/charts.html` in a browser.
+4. Open `dist/charts.html` in a browser.
 
 ## Dashboard Controls
 
@@ -45,24 +57,32 @@ python3 build_charts.py
 
 ## Hosting (GitHub Pages)
 
-[`.github/workflows/pages.yml`](.github/workflows/pages.yml) runs offline tests, syncs fresh data, rebuilds `dist/charts.html`, copies it to `dist/index.html` (`chmod 644`), and deploys `dist/` to GitHub Pages without committing `data/` or `dist/`.
+[`.github/workflows/pages.yml`](.github/workflows/pages.yml) runs TypeScript typechecking, Vitest tests, Vite single-file build, offline Python tests, syncs fresh data, injects it into `dist/charts.html`, copies it to `dist/index.html` (`chmod 644`), and deploys `dist/` to GitHub Pages without committing `data/` or `dist/`.
 
 1. Add repository secret `AA_API_KEY` under **Settings → Secrets and variables → Actions**.
 2. Set **Settings → Pages → Source** to **GitHub Actions**.
 3. Both `/` and `/charts.html` are served at `https://<owner>.github.io/<repo>/`.
 
 - **Triggers**: weekly schedule (Mondays `06:00 UTC`, `0 6 * * 1`), `push` to `master`, and manual `workflow_dispatch`.
-- **Guards**: runs `test_pipeline.py` before spending API quota, asserts synced `count > 0` before replacing the live site, and sets `timeout-minutes: 5` on each job.
+- **Guards**: runs frontend and Python tests before spending API quota, asserts synced `count > 0` before replacing the live site, and sets `timeout-minutes: 5` on each job.
 - **Note**: GitHub pauses scheduled workflows after 60 days without repository commits; re-enable in the Actions tab if paused.
 - **ToS note**: Artificial Analysis Free API terms restrict Free tier data to internal use only; keep that in mind before publishing a public repo/site.
 
 ## Tests
 
-Offline test suite (uses synthetic fixtures, zero API quota):
+Frontend tests (Vitest + jsdom) and typecheck:
+
+```bash
+npm run typecheck
+npm test
+```
+
+Offline Python pipeline tests (uses synthetic fixtures, zero API quota):
 
 ```bash
 python3 -m unittest test_pipeline.py -v
 ```
+
 
 ## Free-Tier API Notes
 
