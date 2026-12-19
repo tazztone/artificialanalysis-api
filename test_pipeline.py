@@ -3148,10 +3148,13 @@ console.log(JSON.stringify({{ f2, f3 }}));
             "#model-table td:first-child, #model-table th:first-child",
             'aria-controls="exclusion-panel"',
             'aria-sort="descending"',
-            'tabindex="0" role="button"',
+            'tabindex="0" aria-sort="none"',
+            '<link rel="icon" type="image/svg+xml"',
+            "unchecked in Providers below.",
             '<span id="model-count-badge" class="model-badge">0/0 models</span>',
         ):
             self.assertIn(needle, html_text)
+        self.assertNotIn('role="button"', html_text)
 
         data_json = re.search(r'<script id="aa-data" type="application/json">(.*?)</script>', html_text, re.S).group(1).replace("<\\/", "</")
         js = re.findall(r"<script>(.*?)</script>", html_text, re.S)[-1]
@@ -3233,6 +3236,95 @@ console.log(JSON.stringify({{ cdnMsg, exclExpanded, nameSortAfterEnter, iiSortAf
         self.assertEqual(out["iiSortAfterEnter"], "none")
         self.assertIn("drop-shadow", out["overlayStyle"])
         self.assertEqual(out["overlayTags"], ["path", "circle", "text", "circle", "text"])
+
+    def test_live_fixes_e2e_fallback_and_empty_plot_axes(self):
+        from build_charts import render_html
+
+        if not shutil.which("node"):
+            self.skipTest("node not available")
+        m_no_e2e = self._make_model("a1", "Alpha", 45.0, 0.5, ttfat=1.0, tps=100.0)
+        m_no_e2e["performance"]["median_end_to_end_response_time_seconds"] = None
+        m_with_e2e = self._make_model("a2", "Beta", 50.0, 1.0, ttfat=1.5, tps=80.0, e2e=12.0)
+
+        def run_case(models, min_ii="0"):
+            with tempfile.TemporaryDirectory() as tmp:
+                out = Path(tmp) / "charts.html"
+                render_html({"synced_at": "2026-12-19T14:08:00+00:00", "tier": "free", "intelligence_index_version": 5, "count": len(models), "data": models}, out_path=out)
+                html_text = out.read_text(encoding="utf-8")
+            data_json = re.search(r'<script id="aa-data" type="application/json">(.*?)</script>', html_text, re.S).group(1).replace("<\\/", "</")
+            js = re.findall(r"<script>(.*?)</script>", html_text, re.S)[-1]
+            script = f"""
+const DATA_TEXT = {json.dumps(data_json)};
+const els = {{}};
+const PLOTS = {{}};
+const e2eOpt = {{ value: "e2e_s", textContent: "E2E Response (s)" }};
+function mkNode(tag) {{
+  return {{
+    tagName: tag, value: "", textContent: "", innerHTML: "", dataset: {{}}, className: "", style: {{}}, attrs: {{}}, children: [], listeners: {{}},
+    setAttribute(k, v) {{ this.attrs[k] = String(v); }},
+    getAttribute(k) {{ return k in this.attrs ? this.attrs[k] : null; }},
+    appendChild(c) {{ this.children.push(c); return c; }},
+    replaceChildren(...cs) {{ this.children = cs; }},
+    addEventListener(ev, fn) {{ (this.listeners[ev] = this.listeners[ev] || []).push(fn); }},
+    querySelectorAll() {{ return []; }},
+  }};
+}}
+function mkEl(id) {{
+  return els[id] = els[id] || Object.assign(mkNode("div"), {{
+    id, checked: true, hidden: false,
+    on(ev, fn) {{ (this.listeners[ev] = this.listeners[ev] || []).push(fn); }},
+    removeAllListeners() {{}},
+  }});
+}}
+els["aa-data"] = {{ textContent: DATA_TEXT }};
+for (const id of ["creator-filter","date-filter","scale-filter","zero-filter","label-mode","search-filter","wait-metric","min-ii-filter","color-mode","theme-toggle","preset-filter","exclude-models","show-family-lines"]) mkEl(id);
+els["creator-filter"].value = "__ALL__";
+els["scale-filter"].value = "log";
+els["label-mode"].value = "auto";
+els["wait-metric"].value = "e2e_s";
+els["wait-metric"].options = [e2eOpt];
+els["min-ii-filter"].value = {json.dumps(min_ii)};
+els["color-mode"].value = "speed";
+els["theme-toggle"].value = "dark";
+els["preset-filter"].value = "__NONE__";
+els["show-family-lines"].checked = false;
+global.document = {{
+  documentElement: {{ setAttribute() {{}} }},
+  getElementById(id) {{ return els[id] || mkEl(id); }},
+  createElement(tag) {{ return mkNode(tag); }},
+  createTextNode(t) {{ return {{ textContent: t }}; }},
+  addEventListener() {{}},
+}};
+global.Plotly = {{ react(id, traces, layout) {{ PLOTS[id] = {{ traces, layout }}; }}, newPlot(id, traces, layout) {{ PLOTS[id] = {{ traces, layout }}; }} }};
+{js}
+console.log(JSON.stringify({{
+  waitVal: els["wait-metric"].value,
+  e2eOptText: e2eOpt.textContent,
+  ctTitle: PLOTS["chart-cost-time"].layout.title.text,
+  ctModels: (PLOTS["chart-cost-time"].traces.find(t => t.name === "Models") || {{ x: [] }}).x,
+  costXTickLabels: PLOTS["chart-cost"].layout.xaxis.showticklabels,
+  costYTickLabels: PLOTS["chart-cost"].layout.yaxis.showticklabels,
+  ctXTickLabels: PLOTS["chart-cost-time"].layout.xaxis.showticklabels,
+  ctYTickLabels: PLOTS["chart-cost-time"].layout.yaxis.showticklabels,
+}}));
+"""
+            return json.loads(subprocess.run(["node"], input=script, capture_output=True, text=True, check=True).stdout)
+
+        no_e2e = run_case([m_no_e2e])
+        self.assertEqual(no_e2e["waitVal"], "est_task_gen_s")
+        self.assertIn("no data", no_e2e["e2eOptText"])
+        self.assertIn("Est. Task Gen Time*", no_e2e["ctTitle"])
+        self.assertEqual(no_e2e["ctModels"], [0.5])
+
+        with_e2e = run_case([m_with_e2e])
+        self.assertEqual(with_e2e["waitVal"], "e2e_s")
+        self.assertEqual(with_e2e["e2eOptText"], "E2E Response (s)")
+
+        empty = run_case([m_with_e2e], min_ii="99")
+        self.assertIs(empty["costXTickLabels"], False)
+        self.assertIs(empty["costYTickLabels"], False)
+        self.assertIs(empty["ctXTickLabels"], False)
+        self.assertIs(empty["ctYTickLabels"], False)
 
 
 if __name__ == "__main__":
