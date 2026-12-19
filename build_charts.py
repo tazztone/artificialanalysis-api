@@ -152,6 +152,7 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Artificial Analysis Free-Tier Charts (II v{title_ver})</title>
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%230f172a'/%3E%3Cpath d='M7 22L13 15L18 18L25 9' fill='none' stroke='%2338bdf8' stroke-width='3' stroke-linecap='round' stroke-linejoin='round'/%3E%3Ccircle cx='25' cy='9' r='2.5' fill='%2322c55e'/%3E%3C/svg%3E" />
   <script src="{PLOTLY_CDN}"></script>
   <style>
     :root {{ color-scheme: dark; --bg:#0f172a; --card:#1e293b; --text:#e2e8f0; --muted:#94a3b8; --border:#334155; --accent:#38bdf8; --accent-soft:rgba(56,189,248,0.12); --warn:#f59e0b; --controls-bg:rgba(15,23,42,0.98); --inspector-bg:rgba(15,23,42,0.48); --btn-bg:#334155; --btn-text:#e2e8f0; }}
@@ -401,18 +402,18 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
         <table id="model-table">
           <thead>
             <tr>
-              <th data-sort="name" tabindex="0" role="button" aria-sort="none">Model</th>
-              <th data-sort="creator" tabindex="0" role="button" aria-sort="none">Creator</th>
-              <th data-sort="release_date" tabindex="0" role="button" aria-sort="none">Release</th>
-              <th data-sort="intelligence_index" class="num" tabindex="0" role="button" aria-sort="descending">II ↓</th>
-              <th data-sort="cost_per_task" class="num" tabindex="0" role="button" aria-sort="none">Cost/Task</th>
-              <th data-sort="blended_price_3_to_1" class="num" tabindex="0" role="button" aria-sort="none">Blended $/1M</th>
-              <th data-sort="output_tps" class="num" tabindex="0" role="button" aria-sort="none">Speed</th>
-              <th data-sort="ttfat_s" class="num" tabindex="0" role="button" aria-sort="none">TTFAT</th>
-              <th data-sort="e2e_s" class="num" tabindex="0" role="button" aria-sort="none">E2E</th>
-              <th data-sort="out_equiv_tokens_k" class="num" tabindex="0" role="button" aria-sort="none">Out-Equiv Tok</th>
-              <th data-sort="est_task_gen_s" class="num" tabindex="0" role="button" aria-sort="none">Est. Gen*</th>
-              <th data-sort="cache_discount_pct" class="num" tabindex="0" role="button" aria-sort="none">Cache %</th>
+              <th data-sort="name" tabindex="0" aria-sort="none">Model</th>
+              <th data-sort="creator" tabindex="0" aria-sort="none">Creator</th>
+              <th data-sort="release_date" tabindex="0" aria-sort="none">Release</th>
+              <th data-sort="intelligence_index" class="num" tabindex="0" aria-sort="descending">II ↓</th>
+              <th data-sort="cost_per_task" class="num" tabindex="0" aria-sort="none">Cost/Task</th>
+              <th data-sort="blended_price_3_to_1" class="num" tabindex="0" aria-sort="none">Blended $/1M</th>
+              <th data-sort="output_tps" class="num" tabindex="0" aria-sort="none">Speed</th>
+              <th data-sort="ttfat_s" class="num" tabindex="0" aria-sort="none">TTFAT</th>
+              <th data-sort="e2e_s" class="num" tabindex="0" aria-sort="none">E2E</th>
+              <th data-sort="out_equiv_tokens_k" class="num" tabindex="0" aria-sort="none">Out-Equiv Tok</th>
+              <th data-sort="est_task_gen_s" class="num" tabindex="0" aria-sort="none">Est. Gen*</th>
+              <th data-sort="cache_discount_pct" class="num" tabindex="0" aria-sort="none">Cache %</th>
               <th>Action</th>
             </tr>
           </thead>
@@ -2094,6 +2095,12 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
           font: {{ size: 11, color: tokens.sweetSpotText }},
         }});
       }} else if (candidateRows.length === 0) {{
+        xaxisCfg.showticklabels = false;
+        xaxisCfg.showgrid = false;
+        xaxisCfg.zeroline = false;
+        yaxisCfg.showticklabels = false;
+        yaxisCfg.showgrid = false;
+        yaxisCfg.zeroline = false;
         annotations.push({{
           xref: "paper",
           yref: "paper",
@@ -2472,6 +2479,12 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
           font: {{ size: 11, color: tokens.sweetSpotText }},
         }});
       }} else if (candidateRows.length === 0) {{
+        xaxisCfg.showticklabels = false;
+        xaxisCfg.showgrid = false;
+        xaxisCfg.zeroline = false;
+        yaxisCfg.showticklabels = false;
+        yaxisCfg.showgrid = false;
+        yaxisCfg.zeroline = false;
         annotations.push({{
           xref: "paper",
           yref: "paper",
@@ -2810,6 +2823,14 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
       const tableFooterEl = document.getElementById("table-footer");
       const tableShowAllBtn = document.getElementById("table-show-all-btn");
       preprocessRows(PAYLOAD.rows);
+      const hasE2E = PAYLOAD.rows.some(r => r.e2e_s !== null && r.e2e_s !== undefined && r.e2e_s >= 0);
+      const defaultWaitMetric = hasE2E ? "e2e_s" : "est_task_gen_s";
+      const waitSel = document.getElementById("wait-metric");
+      if (!hasE2E && waitSel && waitSel.options) {{
+        for (const opt of waitSel.options) {{
+          if (opt.value === "e2e_s") opt.textContent = "E2E Response (s) — no data";
+        }}
+      }}
 
       const savedTheme = loadSavedTheme();
       if (savedTheme && themeSel) themeSel.value = savedTheme;
@@ -3200,7 +3221,7 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
           }}
           if (creatorOverrideNote) {{
             if (creator !== "__ALL__" && excludedProviders.has(creator)) {{
-              creatorOverrideNote.textContent = `Note: "${{creator}}" is unchecked in Providers above.`;
+              creatorOverrideNote.textContent = `Note: "${{creator}}" is unchecked in Providers below.`;
               creatorOverrideNote.hidden = false;
             }} else if (hasCreatorPreset) {{
               creatorOverrideNote.textContent = `Preset "${{PRESET_LABELS[preset] || preset}}" active — only matching labs shown.`;
@@ -3403,7 +3424,7 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
         document.getElementById("color-mode").value = "speed";
         document.getElementById("label-mode").value = "auto";
         document.getElementById("search-filter").value = "";
-        document.getElementById("wait-metric").value = "e2e_s";
+        document.getElementById("wait-metric").value = defaultWaitMetric;
         document.getElementById("min-ii-filter").value = "0";
         document.getElementById("theme-toggle").value = "dark";
         saveTheme("dark");
@@ -3444,8 +3465,10 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
           if (sec) observer.observe(sec);
         }}
       }}
+      let explicitWait = null;
       if (typeof location !== "undefined" && location.hash) {{
         const hs = parseFilterStateHash(location.hash);
+        explicitWait = hs.wait || null;
         if (hs.creator && creators.includes(hs.creator)) creatorSel.value = hs.creator;
         if (hs.minDate) document.getElementById("date-filter").value = hs.minDate;
         if (hs.minII) document.getElementById("min-ii-filter").value = hs.minII;
@@ -3462,6 +3485,7 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
         if (hs.exclude && excludeInput) excludeInput.value = hs.exclude;
         if (Array.isArray(hs.exclProv) && hs.exclProv.length > 0) setExcludedProviders(hs.exclProv);
       }}
+      if (!explicitWait && waitSel && waitSel.value === "e2e_s") waitSel.value = defaultWaitMetric;
       redraw();
     }}
     init();
