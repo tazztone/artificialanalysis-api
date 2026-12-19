@@ -214,12 +214,24 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
     #model-table th[data-sort]:hover {{ color:var(--accent); }}
     #model-table td {{ padding:6px 10px; border-bottom:1px solid var(--border); white-space:nowrap; }}
     #model-table td.num, #model-table th.num {{ text-align:right; font-variant-numeric:tabular-nums; }}
+    #model-table td:first-child, #model-table th:first-child {{ position:sticky; left:0; background:var(--card); box-shadow:1px 0 0 var(--border); }}
+    #model-table td:first-child {{ z-index:1; }}
+    #model-table th:first-child {{ z-index:3; }}
     #model-table tbody tr:hover {{ background:rgba(148,163,184,0.08); }}
     .table-model-link {{ background:none; border:0; color:var(--accent); cursor:pointer; padding:0; font:inherit; text-align:left; }}
     .table-model-link:hover {{ text-decoration:underline; }}
     #exclude-models {{ min-width:240px; }}
     footer {{ padding:16px 24px 28px; text-align:center; font-size:0.85rem; color:var(--muted); border-top:1px solid var(--border); }}
     a {{ color:var(--accent); }}
+    @media (max-width: 900px) {{
+      header, .jump-nav, .controls, .active-filters-bar, .exclusion-panel, main {{ padding-left:12px; padding-right:12px; }}
+      .card {{ scroll-margin-top:76px; }}
+      .chart {{ height:420px; }}
+      .hover-inspector {{ height:auto; min-height:62px; flex-wrap:wrap; }}
+      .inspector-actions {{ flex-wrap:wrap; }}
+      .exclusion-subgroup--presets {{ padding-left:0; border-left:0; }}
+      #exclude-models {{ min-width:0; width:100%; }}
+    }}
   </style>
 </head>
 <body>
@@ -282,7 +294,7 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
           <option value="paid_frontier">Paid Frontier</option>
         </select>
       </label>
-      <button id="toggle-exclusions" type="button" class="btn-sm">Filter Providers / Models</button>
+      <button id="toggle-exclusions" type="button" class="btn-sm" aria-expanded="false" aria-controls="exclusion-panel">Filter Providers / Models</button>
       <button id="reset-filters" type="button" class="btn-sm">Reset</button>
     </div>
     <div class="control-group">
@@ -389,18 +401,18 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
         <table id="model-table">
           <thead>
             <tr>
-              <th data-sort="name">Model</th>
-              <th data-sort="creator">Creator</th>
-              <th data-sort="release_date">Release</th>
-              <th data-sort="intelligence_index" class="num">II ↓</th>
-              <th data-sort="cost_per_task" class="num">Cost/Task</th>
-              <th data-sort="blended_price_3_to_1" class="num">Blended $/1M</th>
-              <th data-sort="output_tps" class="num">Speed</th>
-              <th data-sort="ttfat_s" class="num">TTFAT</th>
-              <th data-sort="e2e_s" class="num">E2E</th>
-              <th data-sort="out_equiv_tokens_k" class="num">Out-Equiv Tok</th>
-              <th data-sort="est_task_gen_s" class="num">Est. Gen*</th>
-              <th data-sort="cache_discount_pct" class="num">Cache %</th>
+              <th data-sort="name" tabindex="0" role="button" aria-sort="none">Model</th>
+              <th data-sort="creator" tabindex="0" role="button" aria-sort="none">Creator</th>
+              <th data-sort="release_date" tabindex="0" role="button" aria-sort="none">Release</th>
+              <th data-sort="intelligence_index" class="num" tabindex="0" role="button" aria-sort="descending">II ↓</th>
+              <th data-sort="cost_per_task" class="num" tabindex="0" role="button" aria-sort="none">Cost/Task</th>
+              <th data-sort="blended_price_3_to_1" class="num" tabindex="0" role="button" aria-sort="none">Blended $/1M</th>
+              <th data-sort="output_tps" class="num" tabindex="0" role="button" aria-sort="none">Speed</th>
+              <th data-sort="ttfat_s" class="num" tabindex="0" role="button" aria-sort="none">TTFAT</th>
+              <th data-sort="e2e_s" class="num" tabindex="0" role="button" aria-sort="none">E2E</th>
+              <th data-sort="out_equiv_tokens_k" class="num" tabindex="0" role="button" aria-sort="none">Out-Equiv Tok</th>
+              <th data-sort="est_task_gen_s" class="num" tabindex="0" role="button" aria-sort="none">Est. Gen*</th>
+              <th data-sort="cache_discount_pct" class="num" tabindex="0" role="button" aria-sort="none">Cache %</th>
               <th>Action</th>
             </tr>
           </thead>
@@ -3066,24 +3078,35 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
           const base = th.getAttribute("data-label") || th.textContent.replace(/ [↑↓]$/, "");
           th.setAttribute("data-label", base);
           const key = th.getAttribute("data-sort");
-          th.textContent = key === tableSortKey ? `${{base}} ${{tableSortDir === "asc" ? "↑" : "↓"}}` : base;
+          const isCurrent = key === tableSortKey;
+          th.textContent = isCurrent ? `${{base}} ${{tableSortDir === "asc" ? "↑" : "↓"}}` : base;
+          if (th.setAttribute) {{
+            th.setAttribute("aria-sort", isCurrent ? (tableSortDir === "asc" ? "ascending" : "descending") : "none");
+          }}
         }}
       }};
 
       if (modelTableEl && modelTableEl.querySelectorAll) {{
+        const toggleSort = th => {{
+          const key = th.getAttribute("data-sort");
+          if (!key) return;
+          if (tableSortKey === key) {{
+            tableSortDir = tableSortDir === "asc" ? "desc" : "asc";
+          }} else {{
+            tableSortKey = key;
+            tableSortDir = (key === "name" || key === "creator" || key === "release_date") ? "asc" : "desc";
+          }}
+          updateSortHeaders();
+          renderModelTable(lastFilteredRows);
+        }};
         for (const th of modelTableEl.querySelectorAll("th[data-sort]")) {{
           if (th.addEventListener) {{
-            th.addEventListener("click", () => {{
-              const key = th.getAttribute("data-sort");
-              if (!key) return;
-              if (tableSortKey === key) {{
-                tableSortDir = tableSortDir === "asc" ? "desc" : "asc";
-              }} else {{
-                tableSortKey = key;
-                tableSortDir = (key === "name" || key === "creator" || key === "release_date") ? "asc" : "desc";
+            th.addEventListener("click", () => toggleSort(th));
+            th.addEventListener("keydown", ev => {{
+              if (ev.key === "Enter" || ev.key === " ") {{
+                if (ev.preventDefault) ev.preventDefault();
+                toggleSort(th);
               }}
-              updateSortHeaders();
-              renderModelTable(lastFilteredRows);
             }});
           }}
         }}
@@ -3300,7 +3323,10 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
       }}
       if (toggleExclBtn && toggleExclBtn.addEventListener) {{
         toggleExclBtn.addEventListener("click", () => {{
-          if (exclPanel) exclPanel.hidden = !exclPanel.hidden;
+          if (exclPanel) {{
+            exclPanel.hidden = !exclPanel.hidden;
+            if (toggleExclBtn.setAttribute) toggleExclBtn.setAttribute("aria-expanded", String(!exclPanel.hidden));
+          }}
         }});
       }}
       const provAllBtn = document.getElementById("providers-all");
