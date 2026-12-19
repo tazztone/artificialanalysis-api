@@ -242,6 +242,8 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
     a {{ color:var(--accent); }}
     @media (max-width: 900px) {{
       header, .jump-nav, .controls, .active-filters-bar, .exclusion-panel, main {{ padding-left:12px; padding-right:12px; }}
+      .jump-nav {{ flex-wrap:nowrap; overflow-x:auto; white-space:nowrap; -webkit-overflow-scrolling:touch; }}
+      .jump-nav a {{ flex:0 0 auto; }}
       .card {{ scroll-margin-top:76px; }}
       .chart {{ height:420px; }}
       .hover-inspector {{ height:auto; min-height:62px; flex-wrap:wrap; }}
@@ -403,7 +405,7 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
       <div id="chart-timeline" class="chart"></div>
     </section>
     <section id="card-latency-cache" class="card">
-      <div class="card-note">Top: Thinking wait (TTFT to TTFAT, top 15 slowest wait). Bottom: Prompt-cache discount % (top 15 with input &gt; $0).</div>
+      <div id="note-latency-cache" class="card-note">Top: Thinking wait (TTFT to TTFAT, up to 15 slowest with TTFT data). Bottom: Prompt-cache discount % (top 15 with input &gt; $0).</div>
       <div id="chart-latency-cache" class="chart" style="height:820px;"></div>
     </section>
     <section id="table-card" class="card">
@@ -1182,9 +1184,10 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
     }}
 
     function uniqueLabelMap(rows) {{
+      const displayNames = rows.map(r => shortLabel(r.name));
       const nameCounts = new Map();
-      for (const r of rows) nameCounts.set(r.name, (nameCounts.get(r.name) || 0) + 1);
-      const baseLabels = rows.map(r => (nameCounts.get(r.name) > 1 ? `${{r.name}} (${{r.creator}})` : r.name));
+      for (const d of displayNames) nameCounts.set(d, (nameCounts.get(d) || 0) + 1);
+      const baseLabels = rows.map((r, i) => (nameCounts.get(displayNames[i]) > 1 ? `${{displayNames[i]}} (${{r.creator}})` : displayNames[i]));
       const baseCounts = new Map();
       for (const lbl of baseLabels) baseCounts.set(lbl, (baseCounts.get(lbl) || 0) + 1);
       const out = new Map();
@@ -1290,6 +1293,7 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
       if (st.lines === true) add("lines", "1");
       if (st.pareto === true) add("pareto", "1");
       if (st.preset && st.preset !== "__NONE__") add("preset", st.preset);
+      if (st.theme === "light") add("theme", "light");
       if (st.exclude && String(st.exclude).trim()) add("exclude", String(st.exclude).trim());
       if (Array.isArray(st.exclProv) && st.exclProv.length > 0) add("exclProv", st.exclProv.join(","));
       return pairs.length ? `#${{pairs.join("&")}}` : "";
@@ -2116,6 +2120,20 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
         }}
       }}
       const shapes = [];
+      if (isCostChart && scale === "log" && zeroRows.length > 0 && posRows.length > 0) {{
+        const posMinLog = Math.log10(Math.min(...posRows.map(r => r[xKey])));
+        const sepX = 10 ** ((Math.log10(logFloor) + posMinLog) / 2);
+        shapes.push({{
+          type: "line",
+          xref: "x",
+          yref: "paper",
+          x0: sepX,
+          x1: sepX,
+          y0: 0,
+          y1: 1,
+          line: {{ color: tokens.border, width: 1, dash: "dot" }},
+        }});
+      }}
       const images = candidateRows.length >= 4 ? buildSweetSpotImages(tokens) : [];
       if (candidateRows.length >= 4) {{
         annotations.push({{
@@ -2511,6 +2529,21 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
         }}
       }}
 
+      const ctShapes = [];
+      if (scale === "log" && zeroRows.length > 0 && posRows.length > 0) {{
+        const posMinLog = Math.log10(Math.min(...posRows.map(r => r.cost_per_task)));
+        const sepX = 10 ** ((Math.log10(logFloor) + posMinLog) / 2);
+        ctShapes.push({{
+          type: "line",
+          xref: "x",
+          yref: "paper",
+          x0: sepX,
+          x1: sepX,
+          y0: 0,
+          y1: 1,
+          line: {{ color: tokens.border, width: 1, dash: "dot" }},
+        }});
+      }}
       const images = candidateRows.length >= 4 ? buildSweetSpotImages(tokens, "top-left") : [];
       if (candidateRows.length >= 4) {{
         annotations.push({{
@@ -2564,7 +2597,7 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
         title: titleObj(chartTitle),
         xaxis: xaxisCfg,
         yaxis: yaxisCfg,
-        shapes: [],
+        shapes: ctShapes,
         images,
         annotations,
         legend: {{ orientation: "h", x: 0, y: 1.02, xanchor: "left", yanchor: "bottom" }},
@@ -2625,10 +2658,12 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
         if (!byGroup.has(grp)) byGroup.set(grp, []);
         byGroup.get(grp).push(r);
       }}
+      const showCreatorLegend = byGroup.size > 1;
       const traces = [...byGroup.entries()].map(([grp, items]) => ({{
         type: "scatter",
         mode: "markers",
         name: grp,
+        showlegend: showCreatorLegend,
         x: items.map(r => r.release_date),
         y: items.map(r => r.intelligence_index),
         text: items.map(r => r._hoverText ?? hoverText(r)),
@@ -2685,10 +2720,14 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
         showarrow: false,
         font: {{ size: 14, color: tokens.muted }},
       }}] : [];
+      const dateSpanDays = valid.length >= 2
+        ? (Date.parse(valid[valid.length - 1].release_date) - Date.parse(valid[0].release_date)) / 86400000
+        : 0;
+      const tlTickFormat = dateSpanDays > 180 ? "%b %Y" : "%b %d, %Y";
       plotChart("chart-timeline", traces, {{
         ...timelineLayout,
         title: titleObj("Intelligence Frontier Over Time"),
-        xaxis: {{ title: "Release Date", gridcolor: tokens.grid }},
+        xaxis: {{ title: "Release Date", gridcolor: tokens.grid, tickformat: tlTickFormat }},
         yaxis: {{ title: "Intelligence Index", gridcolor: tokens.grid }},
         legend: {{ orientation: "h", x: 0, y: 1.02, xanchor: "left", yanchor: "bottom" }},
         annotations: tlAnnotations,
@@ -2777,10 +2816,20 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
         showarrow: false,
         font: {{ size: 14, color: tokens.muted }},
       }}] : [];
+      const missingTtftCount = rows.filter(r =>
+        (r.ttft_s === null || r.ttft_s === undefined) &&
+        r.ttfat_s !== null && r.ttfat_s !== undefined && r.ttfat_s > 0
+      ).length;
+      const lcNoteEl = document.getElementById("note-latency-cache");
+      if (lcNoteEl) {{
+        const exclNote = missingTtftCount > 0 ? ` (${{missingTtftCount}} model${{missingTtftCount === 1 ? "" : "s"}} with TTFAT omitted — missing TTFT data)` : "";
+        lcNoteEl.textContent = `Top: Thinking wait (TTFT to TTFAT, ${{waitTop.length}} shown${{exclNote}}). Bottom: Prompt-cache discount % (${{cacheTop.length}} shown with input > $0).`;
+      }}
+      const waitTitlePart = waitTop.length < 15 ? `Top ${{waitTop.length}} with TTFT` : "Top 15 Thinking Wait";
       plotChart("chart-latency-cache", traces, {{
         ...baseLayout(tokens),
         barmode: "stack",
-        title: titleObj("Thinking Wait Breakdown (Top 15 Thinking Wait) & Prompt-Cache Discount %"),
+        title: titleObj(`Thinking Wait Breakdown (${{waitTitlePart}}) & Prompt-Cache Discount %`),
         margin: {{ l: 24, r: 28, t: 88, b: 52 }},
         xaxis: {{ domain: [0, 1], anchor: "y", title: "Seconds", gridcolor: tokens.grid }},
         yaxis: {{ domain: [0.56, 1], anchor: "x", automargin: true }},
@@ -2933,6 +2982,11 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
             item.lbl.hidden = Boolean(q && !item.nameLc.includes(q));
           }}
         }});
+      }}
+      if (typeof window !== "undefined" && window.innerWidth > 0 && window.innerWidth <= 768 && controlsBar && toggleControlsBtn) {{
+        controlsBar.hidden = true;
+        if (toggleControlsBtn.setAttribute) toggleControlsBtn.setAttribute("aria-expanded", "false");
+        toggleControlsBtn.textContent = "Show Filters";
       }}
       if (toggleControlsBtn && toggleControlsBtn.addEventListener && controlsBar) {{
         toggleControlsBtn.addEventListener("click", () => {{
@@ -3328,7 +3382,7 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
           const nextHash = serializeFilterState({{
             creator, minDate, minII, search, scale, zero: includeZero, wait: waitMetric,
             color: colorMode, labels: labelMode, lines: showFamilyLines, pareto: paretoOnly,
-            preset, exclude: excludeTerms, exclProv: [...excludedProviders],
+            preset, theme, exclude: excludeTerms, exclProv: [...excludedProviders],
           }});
           if (nextHash !== location.hash) {{
             history.replaceState(null, "", nextHash || `${{location.pathname}}${{location.search}}`);
@@ -3519,10 +3573,27 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
           if (sec) observer.observe(sec);
         }}
       }}
-      let explicitWait = null;
-      if (typeof location !== "undefined" && location.hash) {{
-        const hs = parseFilterStateHash(location.hash);
-        explicitWait = hs.wait || null;
+      const applyFilterStateFromHash = (hashStr, resetDefaults = false) => {{
+        const hs = parseFilterStateHash(hashStr);
+        if (resetDefaults) {{
+          creatorSel.value = "__ALL__";
+          document.getElementById("date-filter").value = "";
+          document.getElementById("min-ii-filter").value = "0";
+          document.getElementById("search-filter").value = "";
+          document.getElementById("scale-filter").value = "log";
+          document.getElementById("zero-filter").checked = true;
+          document.getElementById("wait-metric").value = defaultWaitMetric;
+          document.getElementById("color-mode").value = "speed";
+          document.getElementById("label-mode").value = "auto";
+          document.getElementById("show-family-lines").checked = false;
+          const pDefEl = document.getElementById("pareto-only");
+          if (pDefEl) pDefEl.checked = false;
+          if (presetSel) presetSel.value = "__NONE__";
+          activeCustomPreset = null;
+          if (excludeInput) excludeInput.value = "";
+          if (themeSel) themeSel.value = loadSavedTheme() || "dark";
+          setExcludedProviders([]);
+        }}
         if (hs.creator && creators.includes(hs.creator)) creatorSel.value = hs.creator;
         if (hs.minDate) document.getElementById("date-filter").value = hs.minDate;
         if (hs.minII) document.getElementById("min-ii-filter").value = hs.minII;
@@ -3536,8 +3607,20 @@ def render_html(payload: dict, out_path: Path = Path("dist/charts.html")) -> Pat
         const pInitEl = document.getElementById("pareto-only");
         if (pInitEl && typeof hs.pareto === "boolean") pInitEl.checked = hs.pareto;
         if (hs.preset && presetSel) presetSel.value = hs.preset;
+        if ((hs.theme === "light" || hs.theme === "dark") && themeSel) themeSel.value = hs.theme;
         if (hs.exclude && excludeInput) excludeInput.value = hs.exclude;
         if (Array.isArray(hs.exclProv) && hs.exclProv.length > 0) setExcludedProviders(hs.exclProv);
+        return hs.wait || null;
+      }};
+      let explicitWait = null;
+      if (typeof location !== "undefined" && location.hash) {{
+        explicitWait = applyFilterStateFromHash(location.hash, false);
+      }}
+      if (typeof window !== "undefined" && typeof window.addEventListener === "function") {{
+        window.addEventListener("hashchange", () => {{
+          applyFilterStateFromHash(typeof location !== "undefined" ? location.hash : "", true);
+          redraw();
+        }});
       }}
       if (!explicitWait && waitSel && waitSel.value === "e2e_s") waitSel.value = defaultWaitMetric;
       redraw();
